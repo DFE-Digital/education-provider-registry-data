@@ -1,0 +1,10 @@
+{
+  "name": "mpe-edubase-dev-sql",
+  "properties": {
+    "fqdns": [
+      "s189t01-eprapi-dv-edubase-sql.database.windows.net"
+    ],
+    "groupId": "sqlServer",
+    "privateLinkResourceId": "/subscriptions/20da9d12-7ee1-42bb-b969-3fe9112964a7/resourceGroups/s189t01-eprapi-dv-rg/providers/Microsoft.Sql/servers/s189t01-eprapi-dv-edubase-sql"
+  }
+}

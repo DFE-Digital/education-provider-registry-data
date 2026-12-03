@@ -1,0 +1,33 @@
+{
+  "name": "ReadReplicaStageVmTest",
+  "properties": {
+    "linkedServiceName": {
+      "referenceName": "ReadReplicaPostgresVmTest",
+      "type": "LinkedServiceReference",
+      "parameters": {
+        "Server": {
+          "value": "@dataset().Server",
+          "type": "Expression"
+        },
+        "Database": {
+          "value": "@dataset().Database",
+          "type": "Expression"
+        }
+      }
+    },
+    "type": "AzurePostgreSqlTable",
+    "schema": [],
+    "typeProperties": {
+      "schema": "etl",
+      "table": "adf_establishment_stage"
+    },
+    "parameters": {
+      "Server": {
+        "type": "String"
+      },
+      "Database": {
+        "type": "String"
+      }
+    }
+  }
+}

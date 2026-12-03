@@ -1,0 +1,8 @@
+{
+  "name": "AzureVmIntegrationRuntimeTest",
+  "properties": {
+    "type": "SelfHosted",
+    "typeProperties": {},
+    "description": "Self-hosted runtime on the private-network Windows VM. Register the node separately; registration keys are not stored here."
+  }
+}
