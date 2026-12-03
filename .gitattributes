@@ -17,3 +17,7 @@
 *.gif binary
 *.pdf binary
 *.nupkg binary
+
+*.md text eol=lf
+*.json text eol=lf
+*.ps1 text eol=lf

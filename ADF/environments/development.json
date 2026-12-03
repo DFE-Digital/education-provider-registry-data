@@ -1,0 +1,12 @@
+{
+  "FullE2E": {
+    "TargetServer": "s189t01-eprdat-dv-pg.postgres.database.azure.com",
+    "TargetDatabase": "GIAS2TestdB",
+    "ReadModelServer": "s189t01-eprdat-dv-pg.postgres.database.azure.com",
+    "ReadModelDatabase": "ReadReplicaTestFullE2E"
+  },
+  "Tactical": {
+    "TargetServer": "s189t01-eprdat-dv-pg.postgres.database.azure.com",
+    "TargetDatabase": "ReadReplicaTest"
+  }
+}

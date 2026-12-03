@@ -376,3 +376,8 @@ MigrationBackup/
 
 # Environment variables
 .env
+
+# Local connection overrides (never publish credentials).
+/ADF/**/*.local.json
+.env.*
+!.env.example

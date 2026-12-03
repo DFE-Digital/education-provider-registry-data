@@ -1,30 +1,22 @@
-# Read replica schema
+# App read-model schema
 
-The Education Provider Registry web application does not query source provider databases directly. 
+The web app reads aggregate tables in PostgreSQL, rather than querying BAU or the GIAS2 primary directly. The [checked-in schema](../db/schema/read-model/001-app-schema.sql) defines those tables.
 
-Instead, an ETL process continuously projects provider data into a dedicated read replica, producing aggregate views. 
+| Tables | Purpose |
+| --- | --- |
+| `establishment_aggregate`, `establishment_governor_aggregate` | Establishment details |
+| `group_aggregate`, `group_establishment_aggregate` | Group details and membership |
+| `search_aggregate` | Provider search and filters |
 
-These aggregates represent the web-facing view of the domain and are optimised for retrieval rather than transaction processing.
+The loaders fill the establishment and search aggregates. Group and governor tables exist but are not loaded.
 
-See the [schema](https://github.com/DFE-Digital/education-provider-registry-data/blob/main/db/init/001-baseline-schema-180626.sql)
+## How data arrives
 
-By introducing this read layer the application is decouple from transactional systems in
-- availability
-- performance characteristics
-- schema evolution
+- **Tactical:** an ADF run extracts BAU data, stages it and calls PostgreSQL to update the app aggregates directly.
+- **Full E2E:** an ADF run loads GIAS2. Native logical replication copies selected committed tables to the subscriber; database triggers project those changes into the app aggregates.
 
-Changes in operational databases can be absorbed within the ETL layer, while web consumers continue to interact with a stable, purpose-built read model. This approach reduces coupling, protects operational workloads, and enables the read platform to evolve independently to meet reporting and search requirements
+BAU extraction happens when ADF runs; no schedule is currently configured. Replication continues between runs, independently of ADF and its VM.
 
-## Detail
+The subscriber receives selected tables through logical replication. It is not a full database mirror or an Azure physical read replica. Both routes serve the app through aggregate tables and need separate databases.
 
-### establishment_aggregate and establishment_governor_aggregate
-
-- Supports web consumers retrieving establishment details e.g. `/establisments/{urn}`
-
-### `group_aggregate` and `group_member_aggregate`
-
-- Supports web consumers retrieving group details e.g. `/groups/{groupUid}`
-
-### search_aggregate
-
-- Supports web consumers querying and filtering providers (Establishments|Groups)
+[Choose a route](adf/README.md) · [Current E2E scope](adf/gias2-readmodel/how-it-works.md#current-scope)
