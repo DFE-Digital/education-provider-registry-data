@@ -1,3 +1,4 @@
+-- Populate lookup and sample records so the local Docker database has data for development.
 -- AUTO-GENERATED SEED FILE
 -- Generated: 2026-07-14T10:54:05.5183674+00:00
 
