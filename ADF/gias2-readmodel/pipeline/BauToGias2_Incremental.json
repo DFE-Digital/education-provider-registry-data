@@ -1,0 +1,156 @@
+{
+  "name": "BauToGias2_Incremental",
+  "properties": {
+    "description": "Main full E2E entry point: load BAU changes into GIAS2, validate the replicated app read model and record worker failures.",
+    "folder": {
+      "name": "Full E2E"
+    },
+    "parameters": {
+      "EnableLoad": {
+        "type": "Bool",
+        "defaultValue": false
+      },
+      "BauMappingVerified": {
+        "type": "Bool",
+        "defaultValue": false
+      },
+      "TargetServer": {
+        "type": "String",
+        "defaultValue": "s189t01-eprdat-dv-pg.postgres.database.azure.com"
+      },
+      "TargetDatabase": {
+        "type": "String",
+        "defaultValue": "GIAS2TestdB"
+      },
+      "ProjectionMappingReviewed": {
+        "type": "Bool",
+        "defaultValue": false
+      },
+      "ReadModelServer": {
+        "type": "String",
+        "defaultValue": "s189t01-eprdat-dv-pg.postgres.database.azure.com"
+      },
+      "ReadModelDatabase": {
+        "type": "String",
+        "defaultValue": "ReadReplicaTestFullE2E"
+      },
+      "MappingVersion": {
+        "type": "String",
+        "defaultValue": "6e4d6f9a6f99c81171f7faa2a0d31625af6d4f4acdc6505548026c98e9b55b24"
+      }
+    },
+    "activities": [
+      {
+        "name": "Load incremental window",
+        "type": "ExecutePipeline",
+        "policy": {
+          "secureInput": false
+        },
+        "typeProperties": {
+          "pipeline": {
+            "referenceName": "BauToGias2_IncrementalWorker",
+            "type": "PipelineReference"
+          },
+          "waitOnCompletion": true,
+          "parameters": {
+            "EnableLoad": {
+              "value": "@pipeline().parameters.EnableLoad",
+              "type": "Expression"
+            },
+            "BauMappingVerified": {
+              "value": "@pipeline().parameters.BauMappingVerified",
+              "type": "Expression"
+            },
+            "TargetServer": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "TargetDatabase": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            },
+            "ProjectionMappingReviewed": {
+              "value": "@pipeline().parameters.ProjectionMappingReviewed",
+              "type": "Expression"
+            },
+            "ReadModelServer": {
+              "value": "@pipeline().parameters.ReadModelServer",
+              "type": "Expression"
+            },
+            "ReadModelDatabase": {
+              "value": "@pipeline().parameters.ReadModelDatabase",
+              "type": "Expression"
+            },
+            "MappingVersion": {
+              "value": "@pipeline().parameters.MappingVersion",
+              "type": "Expression"
+            },
+            "BatchId": {
+              "value": "@pipeline().RunId",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "Record incremental failure",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Load incremental window",
+            "dependencyConditions": [
+              "Failed"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.01:00:00",
+          "retry": 0
+        },
+        "linkedServiceName": {
+          "referenceName": "Gias2Postgres",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        },
+        "typeProperties": {
+          "scripts": [
+            {
+              "type": "Query",
+              "text": {
+                "value": "@concat('SELECT etl.fail_bau_incremental_run(''',pipeline().RunId,'''::uuid,''Incremental worker failed; inspect the ADF run before retrying'');')",
+                "type": "Expression"
+              }
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:50:00"
+        }
+      },
+      {
+        "name": "Fail incremental load",
+        "type": "Fail",
+        "dependsOn": [
+          {
+            "activity": "Record incremental failure",
+            "dependencyConditions": [
+              "Completed"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "errorCode": "IncrementalLoadFailed",
+          "message": "The incremental worker failed. Inspect its run ledger and retained staging before retrying; incomplete runs leave the saved position unchanged."
+        }
+      }
+    ],
+    "concurrency": 1
+  }
+}

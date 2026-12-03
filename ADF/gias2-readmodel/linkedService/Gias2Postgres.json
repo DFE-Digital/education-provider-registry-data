@@ -1,0 +1,40 @@
+{
+  "name": "Gias2Postgres",
+  "properties": {
+    "type": "AzurePostgreSql",
+    "version": "2.0",
+    "parameters": {
+      "Server": {
+        "type": "String",
+        "defaultValue": "s189t01-eprdat-dv-pg.postgres.database.azure.com"
+      },
+      "Database": {
+        "type": "String",
+        "defaultValue": "GIAS2TestdB"
+      }
+    },
+    "typeProperties": {
+      "server": {
+        "value": "@linkedService().Server",
+        "type": "Expression"
+      },
+      "port": 5432,
+      "database": {
+        "value": "@linkedService().Database",
+        "type": "Expression"
+      },
+      "sslMode": 5,
+      "authenticationType": "Basic",
+      "username": "CONFIGURE_IN_ADF",
+      "password": {
+        "type": "SecureString",
+        "value": "SET_IN_ADF"
+      }
+    },
+    "connectVia": {
+      "referenceName": "AzureVmIntegrationRuntimeTest",
+      "type": "IntegrationRuntimeReference"
+    },
+    "description": "Server and Database are supplied by the pipeline. Bindings published and connection-tested on 30 November 2026. Configure authorised credentials in ADF; placeholders are not deployable passwords."
+  }
+}

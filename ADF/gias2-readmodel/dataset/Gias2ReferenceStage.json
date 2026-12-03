@@ -1,0 +1,33 @@
+{
+  "name": "Gias2ReferenceStage",
+  "properties": {
+    "parameters": {
+      "Server": {
+        "type": "String"
+      },
+      "Database": {
+        "type": "String"
+      }
+    },
+    "linkedServiceName": {
+      "referenceName": "Gias2Postgres",
+      "type": "LinkedServiceReference",
+      "parameters": {
+        "Server": {
+          "value": "@dataset().Server",
+          "type": "Expression"
+        },
+        "Database": {
+          "value": "@dataset().Database",
+          "type": "Expression"
+        }
+      }
+    },
+    "type": "AzurePostgreSqlTable",
+    "schema": [],
+    "typeProperties": {
+      "schema": "etl",
+      "table": "establishment_reference_stage"
+    }
+  }
+}

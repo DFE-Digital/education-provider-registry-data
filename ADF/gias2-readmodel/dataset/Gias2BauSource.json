@@ -1,0 +1,15 @@
+{
+  "name": "Gias2BauSource",
+  "properties": {
+    "linkedServiceName": {
+      "referenceName": "BauSqlServer",
+      "type": "LinkedServiceReference"
+    },
+    "type": "AzureSqlTable",
+    "schema": [],
+    "typeProperties": {
+      "schema": "dbo",
+      "table": "Establishment"
+    }
+  }
+}
