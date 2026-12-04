@@ -1,0 +1,105 @@
+{
+  "name": "BauToGias2_Governance_Draft",
+  "properties": {
+    "description": "Non-runnable governance outline. Always fails before placeholder activities; no database connections or SQL are configured.",
+    "folder": {
+      "name": "Drafts"
+    },
+    "annotations": [
+      "Draft",
+      "Not implemented"
+    ],
+    "concurrency": 1,
+    "activities": [
+      {
+        "name": "Stop - governance load not implemented",
+        "type": "Fail",
+        "description": "Intentional stop. Remove only when extraction, repeatable apply and validation are implemented and reviewed.",
+        "typeProperties": {
+          "errorCode": "GovernanceLoadNotImplemented",
+          "message": "Draft governance pipeline. No data is read or written. Implement and review the placeholders before enabling this route."
+        }
+      },
+      {
+        "name": "Extract governance appointments",
+        "type": "Wait",
+        "description": "Placeholder: adapt the BAU StaffRecord/StaffRole SELECT; agree establishment scope and current/ended appointment handling.",
+        "dependsOn": [
+          {
+            "activity": "Stop - governance load not implemented",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "waitTimeInSeconds": 1
+        }
+      },
+      {
+        "name": "Stage governance appointments",
+        "type": "Wait",
+        "description": "Placeholder: copy to run-scoped PostgreSQL staging; retain source appointment keys for repeatable loads.",
+        "dependsOn": [
+          {
+            "activity": "Extract governance appointments",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "waitTimeInSeconds": 1
+        }
+      },
+      {
+        "name": "Apply governance appointments",
+        "type": "Wait",
+        "description": "Placeholder: validate roles and establishment links; upsert appointments, terms and chair assignments while retaining target IDs.",
+        "dependsOn": [
+          {
+            "activity": "Stage governance appointments",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "waitTimeInSeconds": 1
+        }
+      },
+      {
+        "name": "Replicate and project governance",
+        "type": "Wait",
+        "description": "Placeholder: agree and implement the subscriber feed and app mapping once the upstream model supports the required governor fields.",
+        "dependsOn": [
+          {
+            "activity": "Apply governance appointments",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "waitTimeInSeconds": 1
+        }
+      },
+      {
+        "name": "Validate governance load",
+        "type": "Wait",
+        "description": "Placeholder: reconcile source, accepted and rejected counts; check relationships, stable IDs and projection results.",
+        "dependsOn": [
+          {
+            "activity": "Replicate and project governance",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "waitTimeInSeconds": 1
+        }
+      }
+    ]
+  }
+}

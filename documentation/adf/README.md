@@ -24,4 +24,6 @@ Use separate read-model databases. The two routes must not write the same app ag
 
 Both routes use the same [runtime VM](vm.md).
 
+The [governance outline](../../ADF/governance/README.md) is separate future work. `BauToGias2_Governance_Draft` intentionally fails before any placeholder steps. It is not published and must not be used for a load.
+
 [Connections and runtimes](connections.md) lists the shared setup and credential requirements. Check [app/schema compatibility](schema-compatibility.md) before running the latest web app.

@@ -4,6 +4,7 @@
 | --- | --- |
 | [tactical](tactical/) | BAU → app read model directly |
 | [gias2-readmodel](gias2-readmodel/) | BAU → GIAS2 → replication → app projections |
+| [governance](governance/) | Draft outline for BAU governance; intentionally blocked |
 | shared | Shared connections, runtimes, private endpoint and read-model loader |
 | scripts | Offline validation and target configuration |
 | environments | Server/database settings used to update repo defaults |
