@@ -1,4 +1,4 @@
--- Install batch checks and run summaries to confirm accepted establishments have their required target records.
+-- Install batch checks and run summaries to confirm accepted providers have their required target records.
 BEGIN;
 CREATE TABLE IF NOT EXISTS etl.establishment_snapshot_run_summary(
     batch_id text NOT NULL,
@@ -36,32 +36,36 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'No successfully applied batch for %', p_batch_id;
     END IF;
 
-    LOCK TABLE establishment.establishment, establishment.establishment_geography,
-        establishment.establishment_lifecycle, establishment.education_admissions_and_provision,
-        establishment.establishment_to_site, establishment.site, establishment.address,
+    LOCK TABLE education_provider.provider, education_provider.provider_geography,
+        education_provider.provider_lifecycle, education_provider.education_admissions_and_provision,
+        education_provider.provider_to_site, education_provider.site, education_provider.address,
         etl.establishment_snapshot_stage, etl.establishment_snapshot_rejection IN SHARE MODE;
 
     RETURN QUERY
     WITH accepted AS (
-        SELECT DISTINCT s.urn FROM etl.establishment_snapshot_stage s WHERE s.batch_id = p_batch_id || ':valid'
+        SELECT s.urn, num_nonnulls(nullif(s.local_authority_code,'0'),nullif(s.government_office_region_code,'0'),
+            nullif(s.district_administrative_code,'0'),nullif(s.administrative_ward_code,'0'),
+            nullif(s.parliamentary_constituency_code,'0'),nullif(s.lsoa_code,'0'),nullif(s.msoa_code,'0'),
+            nullif(s.urban_rural_code,'0'))>0 AS needs_geography
+        FROM etl.establishment_snapshot_stage s WHERE s.batch_id=p_batch_id || ':valid'
     ), target_checks AS (
         SELECT count(*)::integer AS accepted_rows,
-            count(*) FILTER (WHERE e.establishment_id IS NULL)::integer AS missing_establishments,
-            count(*) FILTER (WHERE g.establishment_id IS NULL)::integer AS missing_geography,
-            count(*) FILTER (WHERE l.establishment_id IS NULL)::integer AS missing_lifecycle,
-            count(*) FILTER (WHERE a.establishment_id IS NULL)::integer AS missing_admissions,
+            count(*) FILTER (WHERE e.provider_id IS NULL)::integer AS missing_establishments,
+            count(*) FILTER (WHERE v.needs_geography AND g.provider_id IS NULL)::integer AS missing_geography,
+            count(*) FILTER (WHERE l.provider_id IS NULL)::integer AS missing_lifecycle,
+            count(*) FILTER (WHERE a.provider_id IS NULL)::integer AS missing_admissions,
             count(*) FILTER (WHERE sites.main_count <> 1 OR sites.complete_count <> 1)::integer AS invalid_main_sites
         FROM accepted v
-        LEFT JOIN establishment.establishment e ON e.urn = v.urn
-        LEFT JOIN establishment.establishment_geography g USING (establishment_id)
-        LEFT JOIN establishment.establishment_lifecycle l USING (establishment_id)
-        LEFT JOIN establishment.education_admissions_and_provision a USING (establishment_id)
+        LEFT JOIN education_provider.provider e ON e.urn = v.urn
+        LEFT JOIN education_provider.provider_geography g USING (provider_id)
+        LEFT JOIN education_provider.provider_lifecycle l USING (provider_id)
+        LEFT JOIN education_provider.education_admissions_and_provision a USING (provider_id)
         CROSS JOIN LATERAL(
             SELECT count(*) AS main_count, count(ad.address_id) AS complete_count
-            FROM establishment.establishment_to_site link
-            LEFT JOIN establishment.site site USING (site_id)
-            LEFT JOIN establishment.address ad USING (address_id)
-            WHERE link.establishment_id = e.establishment_id AND link.is_main_site
+            FROM education_provider.provider_to_site link
+            LEFT JOIN education_provider.site site USING (site_id)
+            LEFT JOIN education_provider.address ad USING (address_id)
+            WHERE link.provider_id = e.provider_id AND link.is_main_site
         ) sites
     ), source_counts AS (
         SELECT count(*)::integer AS staged_rows, count(DISTINCT s.urn)::integer AS distinct_urns,

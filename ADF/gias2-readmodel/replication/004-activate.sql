@@ -1,35 +1,42 @@
 -- Enable an empty subscriber or backfill existing data after synchronisation, then report activation and validation status.
 BEGIN;
 SET LOCAL statement_timeout='5min';
-LOCK TABLE establishment.establishment,
-    establishment.establishment_type,
-    establishment.education_phase,
-    establishment.establishment_lifecycle,
-    establishment.establishment_status,
-    establishment.establishment_contact,
-    establishment.establishment_geography,
-    establishment.local_authority,
-    establishment.education_admissions_and_provision,
-    establishment.gender_of_entry_type,
-    establishment.statutory_age_range,
-    establishment.establishment_to_site,
-    establishment.site,
-    establishment.address,
-    establishment.capacity_and_pupil_measures,
-    establishment.admissions_policy,
-    establishment.boarding_provision,
-    establishment.nursery_provision,
-    establishment.sixth_form_provision IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE education_provider.provider,
+    education_provider.provider_type,
+    education_provider.provider_type_category,
+    education_provider.academy_route,
+    education_provider.further_education_type,
+    education_provider.section_41_approval_status,
+    education_provider.religious_character,
+    education_provider.religious_ethos,
+    education_provider.diocese,
+    education_provider.education_phase,
+    education_provider.provider_lifecycle,
+    education_provider.provider_status,
+    education_provider.provider_contact,
+    education_provider.provider_geography,
+    education_provider.local_authority_area,
+    education_provider.education_admissions_and_provision,
+    education_provider.gender_of_entry_type,
+    education_provider.statutory_age_range,
+    education_provider.provider_to_site,
+    education_provider.site,
+    education_provider.address,
+    education_provider.capacity_and_pupil_measures,
+    education_provider.admissions_policy,
+    education_provider.boarding_provision,
+    education_provider.nursery_provision,
+    education_provider.sixth_form_provision IN SHARE ROW EXCLUSIVE MODE;
 DO $$ BEGIN
     IF current_database() <> COALESCE(NULLIF(current_setting('epr.expected_database', true), ''), 'ReadReplicaTestFullE2E') THEN
         RAISE EXCEPTION 'Connected to %, expected %', current_database(),
             COALESCE(NULLIF(current_setting('epr.expected_database', true), ''), 'ReadReplicaTestFullE2E');
     END IF;
     IF (SELECT count(*) FROM pg_subscription_rel r JOIN pg_subscription s ON s.oid=r.srsubid
-        WHERE s.subname='epr_gias2_read_model' AND r.srsubstate='r')<>20 THEN
+        WHERE s.subname='epr_gias2_read_model' AND r.srsubstate='r')<>27 THEN
         RAISE EXCEPTION 'Initial synchronisation is not complete';
     END IF;
-    IF EXISTS(SELECT FROM establishment.establishment) THEN
+    IF EXISTS(SELECT FROM education_provider.provider) THEN
         PERFORM projection.refresh();
     ELSIF EXISTS(SELECT FROM core.establishment_aggregate)
        OR EXISTS(SELECT FROM core.search_aggregate) THEN

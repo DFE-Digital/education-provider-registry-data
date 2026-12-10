@@ -142,7 +142,7 @@ BEGIN
     END IF;
     IF saved.force_full AND NOT EXISTS(SELECT FROM etl.establishment_snapshot_run_summary s
         WHERE s.batch_id=p_run_id::text AND s.verification_run_id=p_run_id::text AND s.accepted_rows>0) THEN
-        RAISE EXCEPTION 'A full baseline requires at least one accepted establishment';
+        RAISE EXCEPTION 'A full baseline requires at least one accepted provider';
     END IF;
     UPDATE etl.bau_incremental_run SET status='complete',copied_rows=staged,
         finished_at=clock_timestamp() WHERE run_id=p_run_id;

@@ -1,6 +1,6 @@
 # Check a run
 
-Both test read databases match the [current app schema](../schema-compatibility.md). Results below include the date and package versions tested.
+See the [latest Azure results](#provider-schema-rename-9-december-2026) and [app compatibility notes](../schema-compatibility.md). Earlier test runs are kept below for reference.
 
 Use the **parent pipeline run ID**, not the worker ID.
 
@@ -66,7 +66,7 @@ In **ReadReplicaTestFullE2E**:
 SELECT * FROM projection.validate();
 ```
 
-Expect `validation_passed = true`, zero mismatches and all 20 tables ready.
+Expect `validation_passed = true`, zero mismatches and all 27 tables ready for the current model. Historical runs below used 20.
 
 Point the web app's `eprweb_dotnet_db_connection` at **ReadReplicaTestFullE2E**. Keep credentials out of source control. A local app needs network access or its database tunnel running.
 
@@ -143,3 +143,56 @@ The full refresh also found 22 records absent from previous staging. Their sourc
 A target-switch test exposed the VM runtime's database-bound encrypted credentials. [Target changes](targets.md) now include re-saving credentials for the new target. Current targets and credentials were preserved.
 
 [Something failed?](troubleshooting.md)
+
+## Upstream schema update: 8 December 2026
+
+Tested upstream `1984ee1` (4 December) with disposable PostgreSQL 17 and SQL Server 2022 containers, using synthetic fixtures. No BAU/Azure databases or published ADF definitions were changed. These are functional checks, not a full-volume performance result.
+
+- All 14 PostgreSQL checks passed: fresh installation, refusal of the previous schema, 27-table initial synchronisation, empty activation, dictionary/code resolution with deliberately different identity values, exclusions, census/classification fields, projections, stable IDs, unchanged reruns, updates, cached-reference deltas and retained out-of-scope records.
+- All seven SQL Server checks passed: full and rowversion SELECTs, dictionary extraction, scoped inventory, census-only change detection and both diagnostic queries.
+- Both Copy definitions map all 88 SELECT fields plus the batch ID. Offline validation checks full-refresh SQL and capture/fingerprint copies too; an intentional SQL-copy mismatch was rejected.
+
+The Azure pair was rebuilt on 9 December. Its old schemas were kept for rollback; the load results are recorded below.
+
+
+## Azure schema release: 9 December 2026
+
+Reused `GIAS2TestdB` and `ReadReplicaTestFullE2E` for upstream `1984ee1`. Their previous schemas remain under `release_*_20261209` for rollback. The tactical database and pipeline were unchanged.
+
+Baseline `3248e0ae-304a-47a0-a6b0-9d90b7000456` succeeded: **50,996 copied, 50,730 accepted, 266 rejected**. Primary value checks found zero mismatches; all 27 publication table counts and checksums matched the subscriber.
+
+- Rejections: 246 geography mappings and 20 closure dates before opening. Original staged rows and reasons remain available for review.
+- Optional details: 1,757 accepted establishments have 1,760 recorded issues, mostly missing specialist-provision measures. The establishment is retained; invalid optional detail is withheld.
+- The new source scope excludes 156 previously loaded establishments. They remain in the archived schemas rather than the rebuilt active dataset.
+
+The bulk load exposed slow address/site trigger lookups and repeated scans of the drained projection queue. Both were corrected and the subscriber replayed from its retained slot; the primary was not reloaded. Fourteen local replication checks passed. Separate bulk checks covered 5,000 address/site inserts (0.43s), 50,000 deferred queue entries (0.58s), linked-address updates and repeated flushes in one transaction. These are local timings. The Azure baseline's apply and value verification still took about 25 and 12 minutes respectively; production performance remains to be measured.
+
+Restored the previously approved `pgcrypto` and `btree_gist` extension allowlist entries alongside `pg_trgm`; no server restart was required. Deployment kept the existing database targets and ADF credentials. Web UI checks have not been repeated for this release.
+
+Baseline acceptance also confirmed unchanged primary UUIDs and app/search IDs for matching URNs, zero projection mismatches, an empty queue, 27 ready tables and no held run lock. URN 100000 still has 229 pupils. The temporary ID-preservation helpers were then removed; normal ETL no longer depends on the archived schemas.
+
+Unchanged follow-up `b0a071fc-0a1d-4d41-a0d2-fb6f2d319a0d` succeeded: **zero providers and references copied**, 50,996 URNs inventoried, bookmark advanced and lock released. All 27 table counts and checksums matched again. Only the four maintained pipelines remain; the three published E2E definitions match the repository.
+
+The runtime VM was deallocated after both runs. Native replication remained active with 27 ready tables and an empty projection queue. Repository validation passed for 19 ADF resources; local documentation links resolve. Changes remain uncommitted.
+
+
+## Provider schema rename: 9 December 2026
+
+Updated to upstream `5d7d520`: `education_provider` schema, provider tables/IDs and source aliases. The app contract, ETL audit/function names and ADF activity names stay unchanged. The tactical route was untouched.
+
+| Run | Result |
+| --- | --- |
+| Baseline `31cf967e-7c80-43c4-8eb6-e5aa4906a9cc` | 50,996 providers and 96,830 reference rows copied; 50,730 accepted, 266 rejected. Zero inserts/updates, 50,730 unchanged. |
+| Follow-up `9fa1ce16-283d-44f5-9f53-09a13fca734e` | Zero providers/references copied; 50,996 URNs inventoried. Non-full incremental window completed and lock released. |
+
+Both runs passed field/inventory/projection checks. All 27 published table counts and checksums match. Provider and both aggregate ID fingerprints are unchanged; URN 100000 still has 229 pupils. The rename itself preserved all 81 target-table fingerprints in each database, including IDs, and retained the existing subscription/slot. App values were unchanged.
+
+Kept the original BAU source identifier, `t1dv-edubase/establishment`. A temporary renamed identity was consolidated while idle: its verified rowversion was identical and all run history was retained. No bookmark position was changed. The follow-up confirmed zero-copy extraction through the original identity.
+
+Initial attempt `abc593e2-3b3d-46eb-8bb3-82873d9b0e01` passed apply/value checks but failed inventory because a retained-payload audit column had not been renamed. The correction is in `10-provider-terminology.sql`. It was applied with the loader idle; the failed window did not advance its bookmark. Failed staging and rejections remain available for review.
+
+Local checks passed: 14 for a fresh provider pair, seven SQL Server checks and 24 for the populated upgrade, post-upgrade loading/inventory, safe reruns and ETL definitions matching a fresh install. The source-identity reconciliation also refused unequal bookmarks and preserved matching positions/history. All four upstream schema/mapping copies match the pinned revision.
+
+Only the four maintained pipelines remain. All three published E2E definitions match the repository. Web UI checks have not been repeated for this release; verification covered database fields and projections.
+
+The runtime VM was deallocated after verification. Native replication remained active with 27 ready tables and an empty projection queue. Offline validation passed for 19 ADF resources; 143 local links across 20 documentation pages resolve. Changes remain uncommitted and unpushed.

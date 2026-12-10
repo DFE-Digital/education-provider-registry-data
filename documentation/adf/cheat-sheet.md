@@ -5,7 +5,7 @@ New to ADF? Start with the [two-minute tour](adf-tour.md).
 Factory: **s189t01-eprdat-development-adf**.
 VM: **s189t01-eprdat-dv-shir-test**.
 
-Existing environment? Skip to **Run**. New database? Use the [setup template](new-database-template.md).
+For new databases, use the [setup template](new-database-template.md). For an existing E2E pair, check the [upgrade steps](gias2-readmodel/databases.md#rename-the-1984ee1-model) first.
 
 ## One-time setup
 

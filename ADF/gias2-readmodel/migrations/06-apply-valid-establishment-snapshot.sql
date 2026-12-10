@@ -1,4 +1,4 @@
--- Install validation and apply functions to load valid establishments while retaining rejected rows and optional-detail issues.
+-- Install validation and apply functions to load valid providers while retaining rejected rows and optional-detail issues.
 BEGIN;
 CREATE INDEX IF NOT EXISTS ix_establishment_reference_batch_code
     ON etl.establishment_reference_stage(batch_id, kind, code);
@@ -35,8 +35,6 @@ LANGUAGE sql IMMUTABLE ROWS 5 SET search_path = pg_catalog AS $$
         jsonb_build_object('lower_statutory_age',NULL,'upper_statutory_age',NULL)
     FROM LATERAL (SELECT array_remove(ARRAY[
         CASE WHEN (s.lower_statutory_age IS NULL) <> (s.upper_statutory_age IS NULL) THEN 'incomplete_statutory_age_range' END,
-        CASE WHEN s.lower_statutory_age NOT BETWEEN 0 AND 19 THEN 'lower_age_outside_target_range' END,
-        CASE WHEN s.upper_statutory_age NOT BETWEEN 0 AND 25 THEN 'upper_age_outside_target_range' END,
         CASE WHEN s.upper_statutory_age < s.lower_statutory_age THEN 'reversed_statutory_age_range' END
     ],NULL) AS reasons) q WHERE cardinality(q.reasons)>0
     UNION ALL
@@ -54,7 +52,7 @@ LANGUAGE sql IMMUTABLE ROWS 5 SET search_path = pg_catalog AS $$
         CASE WHEN s.resourced_provision_capacity IS NULL AND s.resourced_provision_pupil_count IS NULL THEN 'missing_resourced_measures' END,
         CASE WHEN s.resourced_provision_capacity<0 OR s.resourced_provision_pupil_count<0 THEN 'negative_resourced_measure' END,
         CASE WHEN s.resourced_provision_pupil_count>s.resourced_provision_capacity THEN 'resourced_pupils_above_target_capacity' END
-    ],NULL) AS reasons) q WHERE s.specialist_provision_type_id IN (1,3) AND cardinality(q.reasons)>0
+    ],NULL) AS reasons) q WHERE s.source_specialist_provision_type_code IN ('1','3') AND cardinality(q.reasons)>0
     UNION ALL
     SELECT 'sen_unit_provision', 'quarantined', q.reasons,
         jsonb_build_object('sen_unit_capacity',s.sen_unit_capacity,'sen_unit_pupil_count',s.sen_unit_pupil_count),
@@ -62,12 +60,12 @@ LANGUAGE sql IMMUTABLE ROWS 5 SET search_path = pg_catalog AS $$
     FROM LATERAL (SELECT array_remove(ARRAY[
         CASE WHEN s.sen_unit_capacity IS NULL AND s.sen_unit_pupil_count IS NULL THEN 'missing_sen_measures' END,
         CASE WHEN s.sen_unit_capacity<0 OR s.sen_unit_pupil_count<0 THEN 'negative_sen_measure' END
-    ],NULL) AS reasons) q WHERE s.specialist_provision_type_id IN (2,3) AND cardinality(q.reasons)>0;
+    ],NULL) AS reasons) q WHERE s.source_specialist_provision_type_code IN ('2','3') AND cardinality(q.reasons)>0;
 $$;
 
 CREATE OR REPLACE FUNCTION etl.normalise_establishment_snapshot(s etl.establishment_snapshot_stage)
 RETURNS etl.establishment_snapshot_stage
-LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $$
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
 DECLARE
     adjusted etl.establishment_snapshot_stage := s;
     issue record;
@@ -75,6 +73,72 @@ BEGIN
     FOR issue IN SELECT i.loaded_values FROM etl.establishment_optional_detail_issues(s) i LOOP
         adjusted := jsonb_populate_record(adjusted,issue.loaded_values);
     END LOOP;
+    adjusted := jsonb_populate_record(adjusted,jsonb_build_object(
+        'provider_type_id',(SELECT to_jsonb(t.provider_type_id) FROM education_provider.provider_type t
+            JOIN etl.establishment_reference_stage r ON r.kind='provider_type' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_provider_type_code),'')
+              AND etl.source_reference_included(r)),
+        'education_phase_id',(SELECT to_jsonb(t.education_phase_id) FROM education_provider.education_phase t
+            JOIN etl.establishment_reference_stage r ON r.kind='education_phase' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_education_phase_code),'')
+              AND etl.source_reference_included(r)),
+        'gender_of_entry_type_id',(SELECT to_jsonb(t.gender_of_entry_type_id) FROM education_provider.gender_of_entry_type t
+            JOIN etl.establishment_reference_stage r ON r.kind='gender_of_entry_type' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_gender_code),'')
+              AND etl.source_reference_included(r)),
+        'provider_status_id',(SELECT to_jsonb(t.provider_status_id) FROM education_provider.provider_status t
+            JOIN etl.establishment_reference_stage r ON r.kind='provider_status' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_provider_status_code),'')
+              AND etl.source_reference_included(r)),
+        'reason_provider_opened_id',(SELECT to_jsonb(t.reason_provider_opened_id) FROM education_provider.reason_provider_opened t
+            JOIN etl.establishment_reference_stage r ON r.kind='reason_provider_opened' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_reason_provider_opened_code),'')
+              AND etl.source_reference_included(r)),
+        'reason_provider_closed_id',(SELECT to_jsonb(t.reason_provider_closed_id) FROM education_provider.reason_provider_closed t
+            JOIN etl.establishment_reference_stage r ON r.kind='reason_provider_closed' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_reason_provider_closed_code),'')
+              AND etl.source_reference_included(r)),
+        'admissions_policy_id',(SELECT to_jsonb(t.admissions_policy_id) FROM education_provider.admissions_policy t
+            JOIN etl.establishment_reference_stage r ON r.kind='admissions_policy' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_admissions_policy_code),'')
+              AND etl.source_reference_included(r)),
+        'boarding_provision_id',(SELECT to_jsonb(t.boarding_provision_id) FROM education_provider.boarding_provision t
+            JOIN etl.establishment_reference_stage r ON r.kind='boarding_provision' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_boarding_provision_code),'')
+              AND etl.source_reference_included(r)),
+        'nursery_provision_id',(SELECT to_jsonb(t.nursery_provision_id) FROM education_provider.nursery_provision t
+            JOIN etl.establishment_reference_stage r ON r.kind='nursery_provision' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_nursery_provision_code),'')
+              AND etl.source_reference_included(r)),
+        'sixth_form_provision_id',(SELECT to_jsonb(t.sixth_form_provision_id) FROM education_provider.sixth_form_provision t
+            JOIN etl.establishment_reference_stage r ON r.kind='sixth_form_provision' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_sixth_form_provision_code),'')
+              AND etl.source_reference_included(r)),
+        'specialist_provision_type_id',(SELECT to_jsonb(t.specialist_provision_type_id) FROM education_provider.specialist_provision_type t
+            JOIN etl.establishment_reference_stage r ON r.kind='specialist_provision_type' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_specialist_provision_type_code),'')
+              AND etl.source_reference_included(r)),
+        'further_education_type_id',(SELECT to_jsonb(t.further_education_type_id) FROM education_provider.further_education_type t
+            JOIN etl.establishment_reference_stage r ON r.kind='further_education_type' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_further_education_type_code),'')
+              AND etl.source_reference_included(r)),
+        'section_41_approval_status_id',(SELECT to_jsonb(t.section_41_approval_status_id) FROM education_provider.section_41_approval_status t
+            JOIN etl.establishment_reference_stage r ON r.kind='section_41_approval_status' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_section_41_approval_status_code),'')
+              AND etl.source_reference_included(r)),
+        'religious_character_id',(SELECT to_jsonb(t.religious_character_id) FROM education_provider.religious_character t
+            JOIN etl.establishment_reference_stage r ON r.kind='religious_character' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_religious_character_code),'')
+              AND etl.source_reference_included(r)),
+        'religious_ethos_id',(SELECT to_jsonb(t.religious_ethos_id) FROM education_provider.religious_ethos t
+            JOIN etl.establishment_reference_stage r ON r.kind='religious_ethos' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_religious_ethos_code),'')
+              AND etl.source_reference_included(r)),
+        'diocese_id',(SELECT to_jsonb(t.diocese_id) FROM education_provider.diocese t
+            JOIN etl.establishment_reference_stage r ON r.kind='diocese' AND r.code=t.code::text
+            WHERE r.batch_id=coalesce(s.reference_batch_id,s.batch_id) AND r.code=nullif(btrim(s.source_diocese_code),'')
+              AND etl.source_reference_included(r))
+    ));
     RETURN adjusted;
 END;
 $$;
@@ -118,6 +182,11 @@ BEGIN
         RAISE EXCEPTION 'Unexpected reference row count';
     END IF;
 
+    IF p_reference_batch_id=p_batch_id OR p_allow_empty IS NOT TRUE THEN
+        PERFORM etl.import_establishment_references(p_reference_batch_id);
+    END IF;
+    UPDATE etl.establishment_snapshot_stage s SET reference_batch_id=p_reference_batch_id WHERE s.batch_id=p_batch_id;
+
     DELETE FROM etl.establishment_snapshot_rejection r WHERE r.batch_id = p_batch_id;
     INSERT INTO etl.establishment_snapshot_rejection(batch_id, urn, reasons)
     SELECT p_batch_id, s.urn, q.reasons
@@ -125,32 +194,44 @@ BEGIN
     CROSS JOIN LATERAL etl.normalise_establishment_snapshot(original) s
     CROSS JOIN LATERAL(
         SELECT array_remove(ARRAY[
-            CASE WHEN s.urn NOT BETWEEN 10000 AND 999999 THEN 'invalid_urn' END,
-            CASE WHEN s.name IS NULL OR btrim(s.name) = '' THEN 'missing_name' END,
-            CASE WHEN NOT EXISTS (
-                SELECT 1 FROM establishment.establishment_status r
-                WHERE r.code = CASE WHEN btrim(s.source_establishment_status_code) ~ '^[0-9]+$'
-                                    THEN btrim(s.source_establishment_status_code)::numeric END
-            ) THEN 'unmapped_establishment_status' END,
-            CASE WHEN nullif(btrim(s.source_reason_establishment_opened_code), '') IS NOT NULL
-                AND btrim(s.source_reason_establishment_opened_code) NOT IN ('0', '00', '99')
-                AND coalesce(s.reason_establishment_opened, '') NOT IN ('Not applicable', 'Not Recorded')
-                AND NOT EXISTS (SELECT 1 FROM establishment.reason_establishment_opened r
-                                WHERE r.name = s.reason_establishment_opened)
-                THEN 'unmapped_opening_reason' END,
-            CASE WHEN nullif(btrim(s.source_reason_establishment_closed_code), '') IS NOT NULL
-                AND btrim(s.source_reason_establishment_closed_code) NOT IN ('0', '00', '99')
-                AND coalesce(s.reason_establishment_closed, '') NOT IN ('Not applicable', 'Not Recorded')
-                AND NOT EXISTS (SELECT 1 FROM establishment.reason_establishment_closed r
-                                WHERE r.name = s.reason_establishment_closed)
-                THEN 'unmapped_closure_reason' END,
+            CASE WHEN s.urn NOT BETWEEN 1 AND 999999 THEN 'invalid_urn' END,
+            CASE WHEN s.name IS NULL OR btrim(s.name)='' THEN 'missing_name' END,
+            CASE WHEN s.provider_status_id IS NULL OR s.source_provider_status_code NOT IN ('1','2','3')
+                THEN 'unmapped_or_out_of_scope_status' END,
+            CASE WHEN s.provider_type_id IS NULL THEN 'missing_provider_type' END,
+            CASE WHEN NOT EXISTS(SELECT FROM education_provider.provider_type t
+                JOIN education_provider.provider_type_category c USING(provider_type_category_id)
+                WHERE t.provider_type_id=s.provider_type_id AND c.code::text=s.source_provider_type_category_code)
+                THEN 'conflicting_type_category' END,
+            CASE WHEN nullif(btrim(s.source_special_classes_code),'') IS NOT NULL
+                AND s.source_special_classes_code NOT IN ('0','1','2','9') THEN 'unmapped_special_classes' END,
+            CASE WHEN EXISTS(SELECT FROM (VALUES ('provider_type','provider_type_id','source_provider_type_code'),
+                ('education_phase','education_phase_id','source_education_phase_code'),
+                ('gender_of_entry_type','gender_of_entry_type_id','source_gender_code'),
+                ('provider_status','provider_status_id','source_provider_status_code'),
+                ('reason_provider_opened','reason_provider_opened_id','source_reason_provider_opened_code'),
+                ('reason_provider_closed','reason_provider_closed_id','source_reason_provider_closed_code'),
+                ('admissions_policy','admissions_policy_id','source_admissions_policy_code'),
+                ('boarding_provision','boarding_provision_id','source_boarding_provision_code'),
+                ('nursery_provision','nursery_provision_id','source_nursery_provision_code'),
+                ('sixth_form_provision','sixth_form_provision_id','source_sixth_form_provision_code'),
+                ('specialist_provision_type','specialist_provision_type_id','source_specialist_provision_type_code'),
+                ('further_education_type','further_education_type_id','source_further_education_type_code'),
+                ('section_41_approval_status','section_41_approval_status_id','source_section_41_approval_status_code'),
+                ('religious_character','religious_character_id','source_religious_character_code'),
+                ('religious_ethos','religious_ethos_id','source_religious_ethos_code'),
+                ('diocese','diocese_id','source_diocese_code')) v(kind,key_column,source_column)
+                LEFT JOIN etl.establishment_reference_stage r ON r.batch_id=p_reference_batch_id
+                    AND r.kind=v.kind AND r.code=nullif(btrim(to_jsonb(s)->>v.source_column),'')
+                WHERE nullif(btrim(to_jsonb(s)->>v.source_column),'') IS NOT NULL
+                  AND (r.code IS NULL OR (etl.source_reference_included(r) AND to_jsonb(s)->>v.key_column IS NULL)))
+                THEN 'missing_dictionary_reference' END,
             CASE WHEN s.ukprn NOT BETWEEN 10000000 AND 99999999 THEN 'invalid_ukprn' END,
-            CASE WHEN s.establishment_number NOT BETWEEN 1 AND 9999 THEN 'invalid_establishment_number' END,
-            CASE WHEN s.establishment_type_id IS NULL OR s.education_phase_id IS NULL THEN 'missing_type_or_phase' END,
+            CASE WHEN s.provider_number NOT BETWEEN 1 AND 9999 THEN 'invalid_provider_number' END,
             CASE WHEN s.close_date < s.open_date THEN 'close_before_open' END,
             CASE WHEN EXISTS (
                 SELECT 1 FROM(VALUES
-                    ('local_authority', s.local_authority_code), ('government_office_region',
+                    ('local_authority_area', s.local_authority_code), ('government_office_region',
                         s.government_office_region_code),
                     ('district_administrative', s.district_administrative_code), ('administrative_ward',
                         s.administrative_ward_code),
@@ -160,15 +241,14 @@ BEGIN
                 WHERE nullif(btrim(v.code), '') IS NOT NULL AND btrim(v.code) <> '0'
                     AND NOT EXISTS (SELECT 1 FROM etl.establishment_reference_stage r
                         WHERE r.batch_id = p_reference_batch_id AND r.kind = v.kind AND r.code = btrim(v.code)
-                            AND nullif(btrim(r.name), '') IS NOT NULL
-                            AND (r.kind <> 'local_authority' OR r.jurisdiction_name IN ('English', 'Welsh')))
+                            AND etl.source_reference_included(r))
             ) THEN 'missing_geography_reference' END
         ], NULL) AS reasons
     ) q
     WHERE original.batch_id = p_batch_id AND cardinality(q.reasons) > 0;
     GET DIAGNOSTICS rejected = ROW_COUNT;
     ANALYZE etl.establishment_snapshot_rejection;
-    IF n = rejected AND p_allow_empty IS NOT TRUE THEN RAISE EXCEPTION 'No valid establishments to apply';
+    IF n = rejected AND p_allow_empty IS NOT TRUE THEN RAISE EXCEPTION 'No valid providers to apply';
     END IF;
 
     SELECT string_agg(quote_ident(a.attname), ',' ORDER BY a.attnum),
@@ -191,10 +271,8 @@ BEGIN
     ANALYZE etl.establishment_snapshot_detail_issue;
     DELETE FROM etl.establishment_reference_stage s WHERE s.batch_id = valid_batch;
     INSERT INTO etl.establishment_reference_stage
-    SELECT valid_batch, s.kind, s.code, s.name, s.jurisdiction_name, s.archived
-    FROM etl.establishment_reference_stage s WHERE s.batch_id = p_reference_batch_id
-        AND nullif(btrim(s.name), '') IS NOT NULL
-        AND (s.kind <> 'local_authority' OR s.jurisdiction_name IN ('English', 'Welsh'))
+    SELECT valid_batch,s.kind,s.code,s.name,s.jurisdiction_name,s.archived,s.group_code
+    FROM etl.establishment_reference_stage s WHERE s.batch_id=p_reference_batch_id
         AND (p_allow_empty IS NOT TRUE OR p_reference_batch_id=p_batch_id);
     GET DIAGNOSTICS nr = ROW_COUNT;
     ANALYZE etl.establishment_reference_stage;

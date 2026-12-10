@@ -58,7 +58,7 @@
           "scripts": [
             {
               "type": "Query",
-              "text": "SELECT current_database() AS actual_database, (NOT current_setting('transaction_read_only')::boolean AND to_regclass('establishment.establishment') IS NOT NULL AND to_regclass('etl.establishment_snapshot_stage') IS NOT NULL AND to_regclass('etl.establishment_reference_stage') IS NOT NULL AND to_regclass('etl.establishment_snapshot_run_summary') IS NOT NULL AND to_regclass('etl.gias2_read_model_stage') IS NOT NULL AND to_regprocedure('etl.apply_valid_establishment_snapshot(text,integer,integer,text)') IS NOT NULL AND to_regprocedure('etl.verify_establishment_snapshot_values(text,text)') IS NOT NULL AND to_regprocedure('etl.prepare_gias2_read_model(text)') IS NOT NULL)::integer AS setup_ready;"
+              "text": "SELECT current_database() AS actual_database, (NOT current_setting('transaction_read_only')::boolean AND to_regclass('education_provider.provider') IS NOT NULL AND to_regclass('education_provider.local_authority_area') IS NOT NULL AND to_regclass('education_provider.provider_type_category') IS NOT NULL AND to_regclass('etl.establishment_snapshot_stage') IS NOT NULL AND to_regclass('etl.establishment_reference_stage') IS NOT NULL AND to_regclass('etl.establishment_snapshot_run_summary') IS NOT NULL AND to_regclass('etl.gias2_read_model_stage') IS NOT NULL AND to_regprocedure('etl.apply_valid_establishment_snapshot(text,integer,integer,text)') IS NOT NULL AND to_regprocedure('etl.verify_establishment_snapshot_values(text,text)') IS NOT NULL AND to_regprocedure('etl.prepare_gias2_read_model(text)') IS NOT NULL)::integer AS setup_ready;"
             }
           ],
           "scriptBlockExecutionTimeout": "00:05:00"
@@ -97,7 +97,7 @@
           "scripts": [
             {
               "type": "Query",
-              "text": "SELECT current_database() AS actual_database, (s.enabled AND to_regprocedure('projection.validate()') IS NOT NULL AND EXISTS(SELECT FROM pg_subscription WHERE subname='epr_gias2_read_model' AND subenabled) AND (SELECT count(*) FROM pg_subscription_rel r JOIN pg_subscription p ON p.oid=r.srsubid WHERE p.subname='epr_gias2_read_model' AND r.srsubstate='r')=20)::integer AS setup_ready FROM projection.settings s;"
+              "text": "SELECT current_database() AS actual_database, (s.enabled AND to_regprocedure('projection.validate()') IS NOT NULL AND EXISTS(SELECT FROM pg_subscription WHERE subname='epr_gias2_read_model' AND subenabled) AND (SELECT count(*) FROM pg_subscription_rel r JOIN pg_subscription p ON p.oid=r.srsubid WHERE p.subname='epr_gias2_read_model' AND r.srsubstate='r')=27)::integer AS setup_ready FROM projection.settings s;"
             }
           ],
           "scriptBlockExecutionTimeout": "00:05:00"
@@ -192,7 +192,7 @@
         "typeProperties": {
           "source": {
             "type": "AzureSqlSource",
-            "sqlReaderQuery": "SELECT COUNT_BIG(*) AS expected_rows FROM dbo.Establishment;",
+            "sqlReaderQuery": "SELECT COUNT_BIG(*) AS expected_rows FROM dbo.Establishment WHERE status_code IN ('1','2','3');",
             "queryTimeout": "02:00:00"
           },
           "dataset": {
@@ -220,7 +220,7 @@
         "typeProperties": {
           "source": {
             "type": "AzureSqlSource",
-            "sqlReaderQuery": "SELECT COUNT_BIG(*) AS expected_rows FROM (SELECT 'local_authority' AS kind, CAST(la.code AS nvarchar(64)) AS code, la.name,\n       CASE WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'english' THEN 'English'\n            WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'welsh' THEN 'Welsh' END AS jurisdiction_name,\n       CAST(NULL AS varchar(5)) AS archived\nFROM dbo.LocalAuthority la\nLEFT JOIN dbo.LocalAuthorityGroup lag ON lag.code = la.group_code\nWHERE la.code <> 0\nUNION ALL\nSELECT 'government_office_region', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.GovernmentOfficeRegion WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'district_administrative', CAST(code AS nvarchar(64)), name, NULL, CAST(ISNULL(archived, 0) AS varchar(5))\nFROM dbo.DistrictAdministrative WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'administrative_ward', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.AdministrativeWard WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'parliamentary_constituency', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.ParliamentaryConstituency WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'lsoa', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.LSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'msoa', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.MSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'urban_rural', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.UrbanRural WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0') refs;",
+            "sqlReaderQuery": "SELECT COUNT_BIG(*) AS expected_rows FROM (\nSELECT d.*, CAST(NULL AS nvarchar(32)) AS jurisdiction_name\nFROM (\nSELECT 'provider_type_category' AS kind,\n       CAST(code AS nvarchar(32)) AS code, name, CAST(archived AS varchar(5)) AS archived,\n       CAST(NULL AS nvarchar(32)) AS group_code FROM dbo.EstablishmentTypeGroup\nUNION ALL SELECT 'provider_type',code,name,CAST(archived AS varchar(5)),CAST(group_code AS nvarchar(32)) FROM dbo.EstablishmentType\nUNION ALL SELECT 'provider_status',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.EstablishmentStatus\nUNION ALL SELECT 'reason_provider_opened',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReasonEstablishmentOpened\nUNION ALL SELECT 'reason_provider_closed',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReasonEstablishmentClosed\nUNION ALL SELECT 'education_phase',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.EducationPhase\nUNION ALL SELECT 'gender_of_entry_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Gender\nUNION ALL SELECT 'admissions_policy',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.AdmissionsPolicy\nUNION ALL SELECT 'boarding_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Boarders\nUNION ALL SELECT 'diocese',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Diocese\nUNION ALL SELECT 'further_education_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.FurtherEducationType\nUNION ALL SELECT 'nursery_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.NurseryProvision\nUNION ALL SELECT 'sixth_form_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.OfficialSixthForm\nUNION ALL SELECT 'section_41_approval_status',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Section41Approved\nUNION ALL SELECT 'specialist_provision_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.TypeOfReservedProvision\nUNION ALL SELECT 'religious_character',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReligiousCharacter\nUNION ALL SELECT 'religious_ethos',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReligiousEthos\nUNION ALL SELECT 'sen',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Sen\nUNION ALL SELECT 'local_authority_jurisdiction',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.LocalAuthorityGroup\n) d\nUNION ALL\nSELECT 'local_authority_area' AS kind, CAST(la.code AS nvarchar(64)) AS code, la.name,\n       CAST(NULL AS varchar(5)) AS archived, CAST(NULL AS nvarchar(32)) AS group_code,\n       CASE WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'english' THEN 'English'\n            WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'welsh' THEN 'Welsh' END AS jurisdiction_name\nFROM dbo.LocalAuthority la\nLEFT JOIN dbo.LocalAuthorityGroup lag ON lag.code = la.group_code\nWHERE la.code <> 0\nUNION ALL\nSELECT 'government_office_region', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.GovernmentOfficeRegion WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'district_administrative', CAST(code AS nvarchar(64)), name, CAST(ISNULL(archived, 0) AS varchar(5)), NULL, NULL\nFROM dbo.DistrictAdministrative WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'administrative_ward', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.AdministrativeWard WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'parliamentary_constituency', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.ParliamentaryConstituency WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'lsoa', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.LSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'msoa', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.MSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'urban_rural', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.UrbanRural WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\n) refs;",
             "queryTimeout": "02:00:00"
           },
           "dataset": {
@@ -263,7 +263,7 @@
             ],
             "queryTimeout": "02:00:00",
             "partitionOption": "None",
-            "sqlReaderQuery": "-- Select and map the full BAU establishment dataset into the fields required by the GIAS2 loader.\nWITH source_establishment AS (\n    SELECT\n        e.URN,\n        e.UKPRN,\n        e.LA_code,\n        e.GOR_code,\n        e.districtAdministrative_code,\n        e.administrativeWard_code,\n        e.parliamentaryConstituency_code,\n        e.lsoa_code,\n        e.msoa_code,\n        e.UrbanRural_code,\n        e.EstablishmentNumber,\n        e.EstablishmentName,\n        e.WebsiteAddress,\n        e.TelephoneNumber,\n        e.status_code,\n        es.name AS establishment_status_name,\n        e.OpenDate,\n        e.CloseDate,\n        e.reasonEstablishmentOpened_code,\n        reo.name AS reason_establishment_opened_name,\n        e.reasonEstablishmentClosed_code,\n        rec.name AS reason_establishment_closed_name,\n        e.lastChangedDate,\n        e.type_code,\n        et.name AS type_name,\n        e.educationPhase_code,\n        ep.name AS education_phase_name,\n        e.gender_code,\n        g.name AS gender_name,\n        e.admissionsPolicy_code,\n        e.boarders_code,\n        e.nurseryProvision_code,\n        e.officialSixthForm_code,\n        e.SchoolCapacity,\n        e.NumberOfPupils,\n        e.freeSchoolMeals,\n        e.percentageOfPupilsReceivingFsm,\n        e.typeOfReservedProvision_code,\n        e.resourcedProvisionCapacity,\n        e.resourcedProvisionOnRoll,\n        e.senUnitCapacity,\n        e.senUnitOnRoll,\n        e.StatutoryLowAge,\n        e.StatutoryHighAge,\n        e.siteName,\n        e.Street,\n        e.Locality,\n        e.Address3,\n        e.Town,\n        e.County_code,\n        county.name AS County_name,\n        e.Postcode,\n        e.UPRN\n    FROM dbo.Establishment AS e\n    LEFT JOIN dbo.County AS county ON county.code=e.County_code\n    LEFT JOIN dbo.EstablishmentType AS et\n      ON et.code = e.type_code\n    LEFT JOIN dbo.EducationPhase AS ep\n      ON ep.code = e.educationPhase_code\n    LEFT JOIN dbo.Gender AS g\n      ON g.code = e.gender_code\n    LEFT JOIN dbo.EstablishmentStatus AS es\n      ON es.code = e.status_code\n    LEFT JOIN dbo.ReasonEstablishmentOpened AS reo\n      ON reo.code = e.reasonEstablishmentOpened_code\n    LEFT JOIN dbo.ReasonEstablishmentClosed AS rec\n      ON rec.code = e.reasonEstablishmentClosed_code\n)\nSELECT\n    s.URN AS urn,\n    s.UKPRN AS ukprn,\n    s.LA_code AS local_authority_code,\n    s.GOR_code AS government_office_region_code,\n    s.districtAdministrative_code AS district_administrative_code,\n    s.administrativeWard_code AS administrative_ward_code,\n    s.parliamentaryConstituency_code AS parliamentary_constituency_code,\n    s.lsoa_code AS lsoa_code,\n    s.msoa_code AS msoa_code,\n    s.UrbanRural_code AS urban_rural_code,\n    s.EstablishmentNumber AS establishment_number,\n    CASE\n        WHEN s.LA_code IS NULL OR s.EstablishmentNumber IS NULL THEN NULL\n        ELSE CONCAT(s.LA_code, '/', RIGHT(CONCAT('0000', CAST(s.EstablishmentNumber AS varchar(4))), 4))\n    END AS dfe_number,\n    s.EstablishmentName AS name,\n    NULLIF(LTRIM(RTRIM(s.WebsiteAddress)), '') AS website,\n    NULLIF(LTRIM(RTRIM(s.TelephoneNumber)), '') AS telephone_number,\n    s.status_code AS source_establishment_status_code,\n    s.establishment_status_name AS establishment_status,\n    CONVERT(varchar(10), s.OpenDate, 23) AS open_date,\n    CONVERT(varchar(10), s.CloseDate, 23) AS close_date,\n    s.reasonEstablishmentOpened_code AS source_reason_establishment_opened_code,\n    s.reason_establishment_opened_name AS reason_establishment_opened,\n    s.reasonEstablishmentClosed_code AS source_reason_establishment_closed_code,\n    s.reason_establishment_closed_name AS reason_establishment_closed,\n    CONVERT(varchar(10), s.lastChangedDate, 23) AS last_changed_date,\n    s.type_code AS source_establishment_type_code,\n    s.type_name AS source_establishment_type,\n    CASE\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Community school' THEN 1\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Community special school' THEN 2\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Foundation special school' THEN 3\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Mainstream academy', 'Academy sponsor led', 'Academy converter') THEN 4\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Academy special school', 'Academy special sponsor led',\n            'Academy special converter') THEN 5\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Academy alternative provision',\n            'Academy alternative provision sponsor led', 'Academy alternative provision converter') THEN 6\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Academy 16 to 19', 'Academy 16-19 sponsor led',\n            'Academy 16 to 19 sponsor led', 'Academy 16-19 converter', 'Academy 16 to 19 converter') THEN 7\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Academy secure 16 to 19' THEN 8\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Voluntary aided school' THEN 9\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Voluntary controlled school' THEN 10\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Foundation school' THEN 11\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Pupil referral unit' THEN 12\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Maintained nursery school', 'Local authority nursery school') THEN 13\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Non-maintained special school' THEN 14\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Other independent special school' THEN 15\n        WHEN LTRIM(RTRIM(s.type_name)) = 'City technology college' THEN 16\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Other independent school' THEN 17\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Further education' THEN 18\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Sixth form centre', 'Sixth form centres') THEN 19\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Higher education institution', 'Higher education institutions') THEN 20\n        WHEN LTRIM(RTRIM(s.type_name)) = 'University technical college' THEN 21\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Welsh establishment' THEN 22\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Secure units' THEN 23\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Offshore schools' THEN 24\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Service children''s education' THEN 25\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Miscellaneous' THEN 26\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Special post 16 institution' THEN 27\n        WHEN LTRIM(RTRIM(s.type_name)) = 'British schools overseas' THEN 28\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Institution funded by other government department' THEN 29\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Free schools' THEN 30\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Free schools special' THEN 31\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Free schools alternative provision' THEN 32\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Free schools 16 to 19' THEN 33\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Studio schools' THEN 34\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Children''s centre' THEN 35\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Children''s centre linked site' THEN 36\n        WHEN LTRIM(RTRIM(s.type_name)) = 'Online provider' THEN 37\n        ELSE NULL\n    END AS establishment_type_id,\n    CASE\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Academy sponsor led', 'Academy converter') THEN 'Mainstream academy'\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Academy special sponsor led',\n            'Academy special converter') THEN 'Academy special school'\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Academy alternative provision sponsor led',\n            'Academy alternative provision converter') THEN 'Academy alternative provision'\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Academy 16-19 sponsor led', 'Academy 16 to 19 sponsor led',\n            'Academy 16-19 converter', 'Academy 16 to 19 converter') THEN 'Academy 16 to 19'\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Local authority nursery school') THEN 'Maintained nursery school'\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Sixth form centres') THEN 'Sixth form centre'\n        WHEN LTRIM(RTRIM(s.type_name)) IN ('Higher education institutions') THEN 'Higher education institution'\n        ELSE LTRIM(RTRIM(s.type_name))\n    END AS establishment_type,\n    s.educationPhase_code AS source_education_phase_code,\n    s.education_phase_name AS source_education_phase,\n    CASE LTRIM(RTRIM(s.education_phase_name))\n        WHEN 'Nursery' THEN 1\n        WHEN 'Primary' THEN 2\n        WHEN 'Middle deemed primary' THEN 3\n        WHEN 'Middle deemed secondary' THEN 4\n        WHEN 'Secondary' THEN 5\n        WHEN 'All-through' THEN 6\n        WHEN '16 to 19' THEN 7\n        WHEN '16 plus' THEN 7\n        WHEN 'Not applicable' THEN 8\n        WHEN 'Not applicable (education phase)' THEN 8\n        ELSE NULL\n    END AS education_phase_id,\n    CASE\n        WHEN LTRIM(RTRIM(s.education_phase_name)) = 'Not applicable' THEN 'Not applicable (education phase)'\n        WHEN LTRIM(RTRIM(s.education_phase_name)) = '16 plus' THEN '16 to 19'\n        ELSE LTRIM(RTRIM(s.education_phase_name))\n    END AS education_phase,\n    s.gender_code AS source_gender_code,\n    s.gender_name AS source_gender,\n    CASE s.gender_name\n        WHEN 'Mixed' THEN 1\n        WHEN 'Boys' THEN 2\n        WHEN 'Girls' THEN 3\n        WHEN 'Not applicable' THEN 4\n        WHEN 'Not applicable (gender of entry)' THEN 4\n        ELSE NULL\n    END AS gender_of_entry_type_id,\n    CASE\n        WHEN s.gender_name = 'Not applicable' THEN 'Not applicable (gender of entry)'\n        ELSE s.gender_name\n    END AS gender_of_entry,\n    s.admissionsPolicy_code AS source_admissions_policy_code,\n    CASE\n        WHEN s.admissionsPolicy_code = '1' THEN 'Comprehensive (secondary)'\n        WHEN s.admissionsPolicy_code = '2' THEN 'Selective (grammar)'\n        WHEN s.admissionsPolicy_code = '4' THEN 'Non-selective'\n        WHEN s.admissionsPolicy_code IN ('0', '9') THEN 'Not applicable'\n        ELSE NULL\n    END AS source_admissions_policy,\n    CASE\n        WHEN s.admissionsPolicy_code IN ('1', '4') THEN 1\n        WHEN s.admissionsPolicy_code = '2' THEN 2\n        WHEN s.admissionsPolicy_code IN ('0', '9') THEN 3\n        ELSE NULL\n    END AS admissions_policy_id,\n    CASE\n        WHEN s.admissionsPolicy_code IN ('1', '4') THEN 'Non-selective'\n        WHEN s.admissionsPolicy_code = '2' THEN 'Selective'\n        WHEN s.admissionsPolicy_code IN ('0', '9') THEN 'Not applicable (admissions policy)'\n        ELSE NULL\n    END AS admissions_policy,\n    s.boarders_code AS source_boarding_provision_code,\n    CASE\n        WHEN s.boarders_code = '0' THEN 'Not applicable'\n        WHEN s.boarders_code = '1' THEN 'No boarders'\n        WHEN s.boarders_code = '2' THEN 'Children''s home (Boarding school)'\n        WHEN s.boarders_code = '3' THEN 'Boarding school'\n        WHEN s.boarders_code = '4' THEN 'College / FE residential accommodation'\n        WHEN s.boarders_code = '9' THEN 'Not recorded'\n        ELSE NULL\n    END AS source_boarding_provision,\n    CASE\n        WHEN s.boarders_code = '1' THEN 1\n        WHEN s.boarders_code = '4' THEN 2\n        WHEN s.boarders_code IN ('2', '3') THEN 3\n        ELSE NULL\n    END AS boarding_provision_id,\n    CASE\n        WHEN s.boarders_code = '1' THEN 'No boarders'\n        WHEN s.boarders_code = '4' THEN 'Has boarders'\n        WHEN s.boarders_code IN ('2', '3') THEN 'Boarding school'\n        ELSE NULL\n    END AS boarding_provision,\n    s.nurseryProvision_code AS source_nursery_provision_code,\n    CASE\n        WHEN s.nurseryProvision_code = '0' THEN 'Not applicable'\n        WHEN s.nurseryProvision_code = '1' THEN 'Has Nursery Classes'\n        WHEN s.nurseryProvision_code = '2' THEN 'No Nursery Classes'\n        WHEN s.nurseryProvision_code = '9' THEN 'Not recorded'\n        ELSE NULL\n    END AS source_nursery_provision,\n    CASE\n        WHEN s.nurseryProvision_code = '1' THEN 1\n        WHEN s.nurseryProvision_code = '2' THEN 2\n        WHEN s.nurseryProvision_code = '0' THEN 3\n        ELSE NULL\n    END AS nursery_provision_id,\n    CASE\n        WHEN s.nurseryProvision_code = '1' THEN 'Nursery classes'\n        WHEN s.nurseryProvision_code = '2' THEN 'No nursery classes'\n        WHEN s.nurseryProvision_code = '0' THEN 'Not applicable (nursery provision)'\n        ELSE NULL\n    END AS nursery_provision,\n    s.officialSixthForm_code AS source_sixth_form_provision_code,\n    CASE\n        WHEN s.officialSixthForm_code = '0' THEN 'Not applicable'\n        WHEN s.officialSixthForm_code = '1' THEN 'Has a sixth form'\n        WHEN s.officialSixthForm_code = '2' THEN 'Does not have a sixth form'\n        WHEN s.officialSixthForm_code = '9' THEN 'Not recorded'\n        ELSE NULL\n    END AS source_sixth_form_provision,\n    CASE\n        WHEN s.officialSixthForm_code = '1' THEN 1\n        WHEN s.officialSixthForm_code = '2' THEN 2\n        WHEN s.officialSixthForm_code = '0' THEN 3\n        ELSE NULL\n    END AS sixth_form_provision_id,\n    CASE\n        WHEN s.officialSixthForm_code = '1' THEN 'Sixth form'\n        WHEN s.officialSixthForm_code = '2' THEN 'No sixth form'\n        WHEN s.officialSixthForm_code = '0' THEN 'Not applicable (sixth-form provision)'\n        ELSE NULL\n    END AS sixth_form_provision,\n    s.SchoolCapacity AS school_capacity,\n    TRY_CONVERT(integer, NULLIF(REPLACE(LTRIM(RTRIM(s.NumberOfPupils)), ',', ''), '')) AS pupil_count,\n    TRY_CONVERT(integer, NULLIF(REPLACE(LTRIM(RTRIM(s.freeSchoolMeals)),\n        ',', ''), '')) AS free_school_meal_measure,\n    TRY_CONVERT(decimal(5, 2), NULLIF(REPLACE(LTRIM(RTRIM(s.percentageOfPupilsReceivingFsm)), ',', ''), ''))\n        AS source_free_school_meal_percentage,\n    CAST(NULL AS date) AS census_date,\n    s.typeOfReservedProvision_code AS source_specialist_provision_type_code,\n    CASE\n        WHEN s.typeOfReservedProvision_code = '0' THEN 'Not applicable'\n        WHEN s.typeOfReservedProvision_code = '1' THEN 'Resource Provision'\n        WHEN s.typeOfReservedProvision_code = '2' THEN 'SEN Unit'\n        WHEN s.typeOfReservedProvision_code = '3' THEN 'Resource Provision and SEN Unit'\n        WHEN s.typeOfReservedProvision_code = '9' THEN 'Not recorded'\n        ELSE NULL\n    END AS source_specialist_provision_type,\n    CASE\n        WHEN s.typeOfReservedProvision_code = '1' THEN 1\n        WHEN s.typeOfReservedProvision_code = '2' THEN 2\n        WHEN s.typeOfReservedProvision_code = '3' THEN 3\n        ELSE NULL\n    END AS specialist_provision_type_id,\n    CASE\n        WHEN s.typeOfReservedProvision_code = '1' THEN 'Resourced provision'\n        WHEN s.typeOfReservedProvision_code = '2' THEN 'SEN unit'\n        WHEN s.typeOfReservedProvision_code = '3' THEN 'Resourced provision and SEN unit'\n        ELSE NULL\n    END AS specialist_provision_type,\n    s.resourcedProvisionCapacity AS resourced_provision_capacity,\n    s.resourcedProvisionOnRoll AS resourced_provision_pupil_count,\n    s.senUnitCapacity AS sen_unit_capacity,\n    s.senUnitOnRoll AS sen_unit_pupil_count,\n    s.StatutoryLowAge AS lower_statutory_age,\n    s.StatutoryHighAge AS upper_statutory_age,\n    s.siteName AS main_site_name,\n    s.Street AS address_line_1,\n    s.Locality AS address_line_2,\n    s.Address3 AS address_line_3,\n    s.Town AS address_town,\n    s.County_name AS address_county,\n    s.Postcode AS address_postcode,\n    s.UPRN AS site_uprn\nFROM source_establishment AS s;\n"
+            "sqlReaderQuery": "-- Map the current BAU provider scope using upstream code-based classifications.\nWITH source_provider AS (\n    SELECT\n        e.URN,\n        e.UKPRN,\n        e.LA_code,\n        e.GOR_code,\n        e.districtAdministrative_code,\n        e.administrativeWard_code,\n        e.parliamentaryConstituency_code,\n        e.lsoa_code,\n        e.msoa_code,\n        e.UrbanRural_code,\n        e.EstablishmentNumber,\n        e.EstablishmentName,\n        e.WebsiteAddress,\n        e.TelephoneNumber,\n        e.status_code,\n        es.name AS provider_status_name,\n        e.OpenDate,\n        e.CloseDate,\n        e.reasonEstablishmentOpened_code,\n        reo.name AS reason_provider_opened_name,\n        e.reasonEstablishmentClosed_code,\n        rec.name AS reason_provider_closed_name,\n        e.lastChangedDate,\n        NULLIF(LTRIM(RTRIM(e.type_code)), '') AS type_code,\n        et.name AS type_name,\n        et.group_code AS type_group_code,\n        e.educationPhase_code,\n        NULLIF(LTRIM(RTRIM(e.furtherEducationType_code)), '') AS furtherEducationType_code,\n        NULLIF(LTRIM(RTRIM(e.section41Approved_code)), '') AS section41Approved_code,\n        NULLIF(LTRIM(RTRIM(e.religiousCharacter_code)), '') AS religiousCharacter_code,\n        NULLIF(LTRIM(RTRIM(e.religiousEthos_code)), '') AS religiousEthos_code,\n        NULLIF(LTRIM(RTRIM(e.diocese_code)), '') AS diocese_code,\n        ep.name AS education_phase_name,\n        e.gender_code,\n        g.name AS gender_name,\n        e.admissionsPolicy_code,\n        e.boarders_code,\n        e.nurseryProvision_code,\n        e.officialSixthForm_code,\n        ap.name AS admissions_policy_name,\n        b.name AS boarding_provision_name,\n        np.name AS nursery_provision_name,\n        sf.name AS sixth_form_provision_name,\n        sp.name AS specialist_provision_type_name,\n        e.SchoolCapacity,\n        e.NumberOfPupils,\n        e.freeSchoolMeals,\n        e.percentageOfPupilsReceivingFsm,\n        independent_school.CensusDate AS census_date,\n        NULLIF(LTRIM(RTRIM(e.typeOfReservedProvision_code)), '') AS typeOfReservedProvision_code,\n        NULLIF(LTRIM(RTRIM(e.specialClasses_code)), '') AS specialClasses_code,\n        e.resourcedProvisionCapacity,\n        e.resourcedProvisionOnRoll,\n        e.senUnitCapacity,\n        e.senUnitOnRoll,\n        e.StatutoryLowAge,\n        e.StatutoryHighAge,\n        e.siteName,\n        e.Street,\n        e.Locality,\n        e.Address3,\n        e.Town,\n        e.County_code,\n        county.name AS County_name,\n        e.Postcode,\n        e.UPRN\n    FROM dbo.Establishment AS e\n    -- BAU stores the census date here for academies and maintained schools too.\n    -- Keep providers with no corresponding row or no recorded date.\n    LEFT JOIN dbo.IndependentSchools AS independent_school\n      ON independent_school.URN = e.URN\n    LEFT JOIN dbo.County AS county ON county.code=e.County_code\n    LEFT JOIN dbo.EstablishmentType AS et\n      ON et.code = e.type_code\n    LEFT JOIN dbo.EducationPhase AS ep\n      ON ep.code = e.educationPhase_code\n    LEFT JOIN dbo.Gender AS g\n      ON g.code = e.gender_code\n    LEFT JOIN dbo.EstablishmentStatus AS es\n      ON es.code = e.status_code\n    LEFT JOIN dbo.ReasonEstablishmentOpened AS reo\n      ON reo.code = e.reasonEstablishmentOpened_code\n    LEFT JOIN dbo.ReasonEstablishmentClosed AS rec\n      ON rec.code = e.reasonEstablishmentClosed_code\n    LEFT JOIN dbo.AdmissionsPolicy ap ON ap.code=e.admissionsPolicy_code\n    LEFT JOIN dbo.Boarders b ON b.code=e.boarders_code\n    LEFT JOIN dbo.NurseryProvision np ON np.code=e.nurseryProvision_code\n    LEFT JOIN dbo.OfficialSixthForm sf ON sf.code=e.officialSixthForm_code\n    LEFT JOIN dbo.TypeOfReservedProvision sp ON sp.code=e.typeOfReservedProvision_code\n    WHERE e.status_code IN ('1','2','3')\n)\nSELECT\n    s.URN AS urn,\n    s.UKPRN AS ukprn,\n    s.LA_code AS local_authority_code,\n    CASE WHEN s.GOR_code IN ('N','Z') THEN NULL ELSE s.GOR_code END AS government_office_region_code,\n    CASE WHEN s.districtAdministrative_code IN ('9999') THEN NULL ELSE s.districtAdministrative_code END AS district_administrative_code,\n    CASE WHEN s.administrativeWard_code IN ('999999') THEN NULL ELSE s.administrativeWard_code END AS administrative_ward_code,\n    CASE WHEN s.parliamentaryConstituency_code IN ('999') THEN NULL ELSE s.parliamentaryConstituency_code END AS parliamentary_constituency_code,\n    CASE WHEN s.lsoa_code IN ('999999999','N99999999','S99999999') THEN NULL ELSE s.lsoa_code END AS lsoa_code,\n    CASE WHEN s.msoa_code IN ('999999999','S99999999') THEN NULL ELSE s.msoa_code END AS msoa_code,\n    CASE WHEN s.UrbanRural_code IN ('99') THEN NULL ELSE s.UrbanRural_code END AS urban_rural_code,\n    s.EstablishmentNumber AS provider_number,\n    CASE\n        WHEN s.LA_code IS NULL OR s.EstablishmentNumber IS NULL THEN NULL\n        ELSE CONCAT(s.LA_code, '/', RIGHT(CONCAT('0000', CAST(s.EstablishmentNumber AS varchar(4))), 4))\n    END AS dfe_number,\n    s.EstablishmentName AS name,\n    NULLIF(LTRIM(RTRIM(s.WebsiteAddress)), '') AS website,\n    NULLIF(LTRIM(RTRIM(s.TelephoneNumber)), '') AS telephone_number,\n    s.status_code AS source_provider_status_code,\n    s.provider_status_name AS provider_status,\n    CONVERT(varchar(10), s.OpenDate, 23) AS open_date,\n    CONVERT(varchar(10), s.CloseDate, 23) AS close_date,\n    s.reasonEstablishmentOpened_code AS source_reason_provider_opened_code,\n    s.reason_provider_opened_name AS reason_provider_opened,\n    s.reasonEstablishmentClosed_code AS source_reason_provider_closed_code,\n    s.reason_provider_closed_name AS reason_provider_closed,\n    CONVERT(varchar(10), s.lastChangedDate, 23) AS last_changed_date,\n    s.type_code AS source_provider_type_code,\n    s.type_group_code AS source_provider_type_category_code,\n    s.type_name AS source_provider_type,\n    -- Target type identities are resolved by code in the PostgreSQL loader.\n    s.type_name AS provider_type,\n    s.educationPhase_code AS source_education_phase_code,\n    s.education_phase_name AS source_education_phase,\n\n    CASE\n        WHEN s.education_phase_name IN ('Not applicable','Not applicable (education phase)','Unknown') THEN NULL\n        ELSE s.education_phase_name\n    END AS education_phase,\n    s.gender_code AS source_gender_code,\n    s.gender_name AS source_gender,\n    CASE WHEN s.gender_code IN ('1','2','3') THEN CONVERT(integer, s.gender_code) END\n        AS gender_of_entry_type_id,\n    CASE\n        WHEN s.gender_name IN ('Not applicable','Not applicable (gender of entry)','Unknown') THEN NULL\n        ELSE s.gender_name\n    END AS gender_of_entry,\n    s.admissionsPolicy_code AS source_admissions_policy_code,\n    s.admissions_policy_name AS source_admissions_policy,\n    TRY_CONVERT(integer,s.admissionsPolicy_code) AS admissions_policy_id,\n    s.admissions_policy_name AS admissions_policy,\n    s.boarders_code AS source_boarding_provision_code,\n    s.boarding_provision_name AS source_boarding_provision,\n    TRY_CONVERT(integer,s.boarders_code) AS boarding_provision_id,\n    s.boarding_provision_name AS boarding_provision,\n    s.nurseryProvision_code AS source_nursery_provision_code,\n    s.nursery_provision_name AS source_nursery_provision,\n    TRY_CONVERT(integer,s.nurseryProvision_code) AS nursery_provision_id,\n    s.nursery_provision_name AS nursery_provision,\n    s.officialSixthForm_code AS source_sixth_form_provision_code,\n    s.sixth_form_provision_name AS source_sixth_form_provision,\n    TRY_CONVERT(integer,s.officialSixthForm_code) AS sixth_form_provision_id,\n    s.sixth_form_provision_name AS sixth_form_provision,\n    s.SchoolCapacity AS school_capacity,\n    TRY_CONVERT(integer, NULLIF(REPLACE(LTRIM(RTRIM(s.NumberOfPupils)), ',', ''), '')) AS pupil_count,\n    TRY_CONVERT(integer, NULLIF(REPLACE(LTRIM(RTRIM(s.freeSchoolMeals)), ',', ''), '')) AS free_school_meal_measure,\n    TRY_CONVERT(decimal(5, 2), NULLIF(REPLACE(LTRIM(RTRIM(s.percentageOfPupilsReceivingFsm)), ',', ''), ''))\n        AS source_free_school_meal_percentage,\n    CONVERT(varchar(10), s.census_date, 23) AS census_date,\n    s.typeOfReservedProvision_code AS source_specialist_provision_type_code,\n    s.specialist_provision_type_name AS source_specialist_provision_type,\n    TRY_CONVERT(integer,s.typeOfReservedProvision_code) AS specialist_provision_type_id,\n    s.specialist_provision_type_name AS specialist_provision_type,\n    s.resourcedProvisionCapacity AS resourced_provision_capacity,\n    s.resourcedProvisionOnRoll AS resourced_provision_pupil_count,\n    s.senUnitCapacity AS sen_unit_capacity,\n    s.senUnitOnRoll AS sen_unit_pupil_count,\n    s.StatutoryLowAge AS lower_statutory_age,\n    s.StatutoryHighAge AS upper_statutory_age,\n    s.siteName AS main_site_name,\n    s.Street AS address_line_1,\n    s.Locality AS address_line_2,\n    s.Address3 AS address_line_3,\n    s.Town AS address_town,\n    COALESCE(s.County_name,s.County_code) AS address_county,\n    s.Postcode AS address_postcode,\n    s.UPRN AS site_uprn,\n    s.furtherEducationType_code AS source_further_education_type_code,\n    TRY_CONVERT(integer,s.furtherEducationType_code) AS further_education_type_id,\n    s.section41Approved_code AS source_section_41_approval_status_code,\n    TRY_CONVERT(integer,s.section41Approved_code) AS section_41_approval_status_id,\n    s.religiousCharacter_code AS source_religious_character_code,\n    TRY_CONVERT(integer,s.religiousCharacter_code) AS religious_character_id,\n    s.religiousEthos_code AS source_religious_ethos_code,\n    TRY_CONVERT(integer,s.religiousEthos_code) AS religious_ethos_id,\n    s.diocese_code AS source_diocese_code,\n    CAST(NULL AS integer) AS source_diocese_id,\n    -- A derived navigation link, not a copied inspection record or a claim\n    -- that Ofsted has published a report for this URN.\n    CONCAT('https://reports.ofsted.gov.uk/search?q=', CONVERT(varchar(6), s.URN)) AS ofsted_link,\n    s.specialClasses_code AS source_special_classes_code,\n    CASE s.specialClasses_code WHEN '1' THEN 'true' WHEN '2' THEN 'false'\n         ELSE NULL END AS has_special_classes,\n    CAST(SYSUTCDATETIME() AS date) AS source_observed_date\nFROM source_provider AS s;\n"
           },
           "sink": {
             "type": "AzurePostgreSqlSink",
@@ -376,11 +376,11 @@
               },
               {
                 "source": {
-                  "name": "establishment_number",
+                  "name": "provider_number",
                   "type": "Int32"
                 },
                 "sink": {
-                  "name": "establishment_number",
+                  "name": "provider_number",
                   "type": "Int32"
                 }
               },
@@ -426,21 +426,21 @@
               },
               {
                 "source": {
-                  "name": "source_establishment_status_code",
+                  "name": "source_provider_status_code",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "source_establishment_status_code",
+                  "name": "source_provider_status_code",
                   "type": "String"
                 }
               },
               {
                 "source": {
-                  "name": "establishment_status",
+                  "name": "provider_status",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "establishment_status",
+                  "name": "provider_status",
                   "type": "String"
                 }
               },
@@ -466,41 +466,41 @@
               },
               {
                 "source": {
-                  "name": "source_reason_establishment_opened_code",
+                  "name": "source_reason_provider_opened_code",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "source_reason_establishment_opened_code",
+                  "name": "source_reason_provider_opened_code",
                   "type": "String"
                 }
               },
               {
                 "source": {
-                  "name": "reason_establishment_opened",
+                  "name": "reason_provider_opened",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "reason_establishment_opened",
+                  "name": "reason_provider_opened",
                   "type": "String"
                 }
               },
               {
                 "source": {
-                  "name": "source_reason_establishment_closed_code",
+                  "name": "source_reason_provider_closed_code",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "source_reason_establishment_closed_code",
+                  "name": "source_reason_provider_closed_code",
                   "type": "String"
                 }
               },
               {
                 "source": {
-                  "name": "reason_establishment_closed",
+                  "name": "reason_provider_closed",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "reason_establishment_closed",
+                  "name": "reason_provider_closed",
                   "type": "String"
                 }
               },
@@ -516,41 +516,41 @@
               },
               {
                 "source": {
-                  "name": "source_establishment_type_code",
+                  "name": "source_provider_type_code",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "source_establishment_type_code",
+                  "name": "source_provider_type_code",
                   "type": "String"
                 }
               },
               {
                 "source": {
-                  "name": "source_establishment_type",
+                  "name": "source_provider_type_category_code",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "source_establishment_type",
+                  "name": "source_provider_type_category_code",
                   "type": "String"
                 }
               },
               {
                 "source": {
-                  "name": "establishment_type_id",
-                  "type": "Int32"
+                  "name": "source_provider_type",
+                  "type": "String"
                 },
                 "sink": {
-                  "name": "establishment_type_id",
-                  "type": "Int32"
+                  "name": "source_provider_type",
+                  "type": "String"
                 }
               },
               {
                 "source": {
-                  "name": "establishment_type",
+                  "name": "provider_type",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "establishment_type",
+                  "name": "provider_type",
                   "type": "String"
                 }
               },
@@ -572,16 +572,6 @@
                 "sink": {
                   "name": "source_education_phase",
                   "type": "String"
-                }
-              },
-              {
-                "source": {
-                  "name": "education_phase_id",
-                  "type": "Int32"
-                },
-                "sink": {
-                  "name": "education_phase_id",
-                  "type": "Int32"
                 }
               },
               {
@@ -837,7 +827,7 @@
               {
                 "source": {
                   "name": "census_date",
-                  "type": "DateTime"
+                  "type": "String"
                 },
                 "sink": {
                   "name": "census_date",
@@ -1022,6 +1012,146 @@
                 "sink": {
                   "name": "site_uprn",
                   "type": "Int64"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_further_education_type_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_further_education_type_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "further_education_type_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "further_education_type_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_section_41_approval_status_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_section_41_approval_status_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "section_41_approval_status_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "section_41_approval_status_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_religious_character_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_religious_character_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "religious_character_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "religious_character_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_religious_ethos_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_religious_ethos_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "religious_ethos_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "religious_ethos_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_diocese_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_diocese_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_diocese_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "source_diocese_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "ofsted_link",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "ofsted_link",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_special_classes_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_special_classes_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "has_special_classes",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "has_special_classes",
+                  "type": "Boolean"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_observed_date",
+                  "type": "DateTime"
+                },
+                "sink": {
+                  "name": "source_observed_date",
+                  "type": "DateTime"
                 }
               },
               {
@@ -1098,7 +1228,7 @@
             ],
             "queryTimeout": "02:00:00",
             "partitionOption": "None",
-            "sqlReaderQuery": "-- Extract BAU geography reference data so the GIAS2 loader can resolve establishment relationships.\nSELECT 'local_authority' AS kind, CAST(la.code AS nvarchar(64)) AS code, la.name,\n       CASE WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'english' THEN 'English'\n            WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'welsh' THEN 'Welsh' END AS jurisdiction_name,\n       CAST(NULL AS varchar(5)) AS archived\nFROM dbo.LocalAuthority la\nLEFT JOIN dbo.LocalAuthorityGroup lag ON lag.code = la.group_code\nWHERE la.code <> 0\nUNION ALL\nSELECT 'government_office_region', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.GovernmentOfficeRegion WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'district_administrative', CAST(code AS nvarchar(64)), name, NULL, CAST(ISNULL(archived, 0) AS varchar(5))\nFROM dbo.DistrictAdministrative WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'administrative_ward', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.AdministrativeWard WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'parliamentary_constituency', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.ParliamentaryConstituency WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'lsoa', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.LSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'msoa', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.MSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'urban_rural', CAST(code AS nvarchar(64)), name, NULL, NULL\nFROM dbo.UrbanRural WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0';\n"
+            "sqlReaderQuery": "-- Extract complete source dictionaries and geography for code-based target lookups.\nSELECT d.*, CAST(NULL AS nvarchar(32)) AS jurisdiction_name\nFROM (\nSELECT 'provider_type_category' AS kind,\n       CAST(code AS nvarchar(32)) AS code, name, CAST(archived AS varchar(5)) AS archived,\n       CAST(NULL AS nvarchar(32)) AS group_code FROM dbo.EstablishmentTypeGroup\nUNION ALL SELECT 'provider_type',code,name,CAST(archived AS varchar(5)),CAST(group_code AS nvarchar(32)) FROM dbo.EstablishmentType\nUNION ALL SELECT 'provider_status',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.EstablishmentStatus\nUNION ALL SELECT 'reason_provider_opened',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReasonEstablishmentOpened\nUNION ALL SELECT 'reason_provider_closed',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReasonEstablishmentClosed\nUNION ALL SELECT 'education_phase',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.EducationPhase\nUNION ALL SELECT 'gender_of_entry_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Gender\nUNION ALL SELECT 'admissions_policy',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.AdmissionsPolicy\nUNION ALL SELECT 'boarding_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Boarders\nUNION ALL SELECT 'diocese',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Diocese\nUNION ALL SELECT 'further_education_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.FurtherEducationType\nUNION ALL SELECT 'nursery_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.NurseryProvision\nUNION ALL SELECT 'sixth_form_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.OfficialSixthForm\nUNION ALL SELECT 'section_41_approval_status',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Section41Approved\nUNION ALL SELECT 'specialist_provision_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.TypeOfReservedProvision\nUNION ALL SELECT 'religious_character',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReligiousCharacter\nUNION ALL SELECT 'religious_ethos',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReligiousEthos\nUNION ALL SELECT 'sen',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Sen\nUNION ALL SELECT 'local_authority_jurisdiction',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.LocalAuthorityGroup\n) d\nUNION ALL\nSELECT 'local_authority_area' AS kind, CAST(la.code AS nvarchar(64)) AS code, la.name,\n       CAST(NULL AS varchar(5)) AS archived, CAST(NULL AS nvarchar(32)) AS group_code,\n       CASE WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'english' THEN 'English'\n            WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'welsh' THEN 'Welsh' END AS jurisdiction_name\nFROM dbo.LocalAuthority la\nLEFT JOIN dbo.LocalAuthorityGroup lag ON lag.code = la.group_code\nWHERE la.code <> 0\nUNION ALL\nSELECT 'government_office_region', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.GovernmentOfficeRegion WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'district_administrative', CAST(code AS nvarchar(64)), name, CAST(ISNULL(archived, 0) AS varchar(5)), NULL, NULL\nFROM dbo.DistrictAdministrative WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'administrative_ward', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.AdministrativeWard WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'parliamentary_constituency', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.ParliamentaryConstituency WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'lsoa', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.LSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'msoa', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.MSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'urban_rural', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.UrbanRural WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0';\n"
           },
           "sink": {
             "type": "AzurePostgreSqlSink",
@@ -1141,21 +1271,31 @@
               },
               {
                 "source": {
-                  "name": "jurisdiction_name",
+                  "name": "archived",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "jurisdiction_name",
+                  "name": "archived",
                   "type": "String"
                 }
               },
               {
                 "source": {
-                  "name": "archived",
+                  "name": "group_code",
                   "type": "String"
                 },
                 "sink": {
-                  "name": "archived",
+                  "name": "group_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "jurisdiction_name",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "jurisdiction_name",
                   "type": "String"
                 }
               },

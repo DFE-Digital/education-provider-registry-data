@@ -58,7 +58,7 @@ try {
 SELECT coalesce(json_agg(format('%I.%I',schemaname,tablename)),'[]'::json)
 FROM pg_publication_tables WHERE pubname='epr_gias2_read_model';
 '@ | ConvertFrom-Json
-    if(-not $tables -or $tables.Count -ne 20) { throw 'The publisher must expose the expected 20 tables.' }
+    if(-not $tables -or $tables.Count -ne 27) { throw 'The publisher must expose the expected 27 tables.' }
     $tableValues=($tables | ForEach-Object { '(' + (ConvertTo-SqlLiteral $_) + ')' }) -join ','
     $null=Invoke-Sql $TargetHost $TargetPort $TargetDatabase $TargetCredential @"
 BEGIN;
@@ -95,7 +95,7 @@ ROLLBACK;
     $slotLsn=$slot.lsn
     $connection="host=$PublisherHost port=5432 dbname=$(ConvertTo-ConnectionValue $SourceDatabase) user=epr_gias2_replication password=$replicationPassword sslmode=require connect_timeout=20 application_name=epr_gias2_read_model"
     $null=Invoke-Sql $TargetHost $TargetPort $TargetDatabase $TargetCredential "BEGIN; GRANT pg_create_subscription TO CURRENT_USER; CREATE SUBSCRIPTION epr_gias2_read_model CONNECTION $(ConvertTo-SqlLiteral $connection) PUBLICATION epr_gias2_read_model WITH(create_slot=false,slot_name='epr_gias2_read_model',copy_data=true,enabled=true,streaming=off); COMMIT;"
-    Write-Output 'Subscription created. Wait for all 20 tables to synchronise before activating projections.'
+    Write-Output 'Subscription created. Wait for all 27 tables to synchronise before activating projections.'
 } catch {
     $setupError=$_
     if($slotCreated) {

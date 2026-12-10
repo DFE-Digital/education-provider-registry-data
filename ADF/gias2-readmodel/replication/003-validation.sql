@@ -26,7 +26,7 @@ WITH expected AS MATERIALIZED (
            IS DISTINCT FROM to_jsonb(a) - 'search_aggregate_id') AS search_mismatches,
         (SELECT count(*)::integer FROM pg_subscription_rel r JOIN pg_subscription s ON s.oid=r.srsubid
          WHERE s.subname='epr_gias2_read_model' AND r.srsubstate='r') AS ready_tables,
-        20 AS expected_tables,
+        27 AS expected_tables,
         (SELECT count(*)::integer FROM projection.refresh_queue) AS queued_rows,
         (SELECT enabled FROM projection.settings) AS projection_enabled
 )

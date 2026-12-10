@@ -1,6 +1,8 @@
 # Read-model compatibility
 
-Both Azure test databases were upgraded and checked on **2 December 2026** against the current web app:
+The web app was last tested on **2 December 2026**. The provider schema and ADF load passed their database checks on **9 December**; we haven't rerun the web app since that change.
+
+The app packages used for those checks were:
 
 - `Core.Query` **0.0.64** and `Data.DatabaseModels` **1.0.139**.
 - [Owner schema at commit 3c581b0](https://github.com/DFE-Digital/education-provider-registry-data/blob/3c581b04fc35f30822fc9f497be4c3f97c891e8d/db/init/001-baseline-schema-180626.sql), copied into [001-app-schema.sql](../../db/schema/read-model/001-app-schema.sql).
@@ -11,7 +13,7 @@ Both databases have the eight tables, columns and types expected by the app. Leg
 
 For a fresh database, follow [database setup](../databases.md). For an existing database, run [004-upgrade-to-1.0.139.sql](../../db/schema/read-model/004-upgrade-to-1.0.139.sql), then update the loader and projections together. The script stops if existing governor records need a separate name/appointment migration.
 
-The full route also needs the [replication upgrade](gias2-readmodel/replication.md#upgrade-an-existing-selected-feed): pupil measures and four provision lookups bring the feed to **19 business tables plus one checkpoint**. ADF readiness checks expect 20 tables.
+Full E2E replicates **26 business/reference tables and one checkpoint**. Follow the [replication setup](gias2-readmodel/replication.md) when adding or upgrading a subscriber.
 
 ## Field coverage
 
@@ -27,4 +29,4 @@ URN **100000** displays **229 pupils** through both routes. The current core que
 
 Groups, governors and download tables are present but not populated by these loaders. Matching the schema does not mean every field has data.
 
-[Verified runs and app checks](gias2-readmodel/checks.md#verification-2-december-2026).
+[App checks from 2 December](gias2-readmodel/checks.md#verification-2-december-2026) and [schema release from 9 December](gias2-readmodel/checks.md#provider-schema-rename-9-december-2026).

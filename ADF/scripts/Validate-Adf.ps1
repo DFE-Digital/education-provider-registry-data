@@ -56,6 +56,25 @@ foreach ($pair in @(
     }
 }
 
+$full = $resources['BauToGias2_FullRefresh']
+foreach ($pair in @(
+    @('Stage establishment snapshot', 'gias2-readmodel/queries/establishments-bau.sql'),
+    @('Stage reference data', 'gias2-readmodel/queries/references-bau.sql')
+)) {
+    $copy = @($full.properties.activities | Where-Object name -eq $pair[0])
+    $source = [IO.File]::ReadAllText((Join-Path $root $pair[1]))
+    if ($copy.Count -ne 1 -or
+        ($copy[0].typeProperties.source.sqlReaderQuery -replace "`r`n", "`n").Trim() -cne ($source -replace "`r`n", "`n").Trim()) {
+        throw "Full-refresh SQL differs from $($pair[1])"
+    }
+}
+$capture = @($worker.properties.activities | Where-Object name -eq 'Capture incremental window')
+$captureSql = [IO.File]::ReadAllText((Join-Path $root 'gias2-readmodel/incremental/capture-window.sql'))
+if (($capture[0].typeProperties.source.sqlReaderQuery -replace "`r`n", "`n").Trim() -cne ($captureSql -replace "`r`n", "`n").Trim() -or
+    -not $captureSql.Contains($worker.properties.variables.ReferenceFingerprintSql.defaultValue)) {
+    throw 'Incremental capture or fingerprint SQL differs from its source file'
+}
+
 $tactical = $resources['BauToReadModel_FullRefresh']
 $copies = @($tactical.properties.activities | Where-Object type -eq 'Copy')
 if ($copies.Count -ne 1) { throw 'Tactical load must use one Copy activity.' }

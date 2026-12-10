@@ -36,7 +36,7 @@
       },
       "MappingVersion": {
         "type": "String",
-        "defaultValue": "6e4d6f9a6f99c81171f7faa2a0d31625af6d4f4acdc6505548026c98e9b55b24"
+        "defaultValue": "upstream-5d7d520-provider-v3"
       }
     },
     "activities": [

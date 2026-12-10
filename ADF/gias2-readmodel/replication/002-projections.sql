@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS projection.settings (
     refreshed_establishments integer
 );
 INSERT INTO projection.settings(singleton) VALUES (true) ON CONFLICT(singleton) DO NOTHING;
+CREATE INDEX IF NOT EXISTS ix_projection_site_address ON education_provider.site(address_id);
+CREATE INDEX IF NOT EXISTS ix_projection_link_site ON education_provider.provider_to_site(site_id);
 CREATE TABLE IF NOT EXISTS projection.refresh_queue (
     transaction_id bigint NOT NULL,
     urn integer NOT NULL,
@@ -98,6 +100,10 @@ RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 DECLARE urns integer[];
 BEGIN
+    IF NOT EXISTS (SELECT FROM projection.refresh_queue q
+        WHERE q.transaction_id = NEW.transaction_id AND q.urn = NEW.urn) THEN
+        RETURN NULL;
+    END IF;
     SELECT array_agg(q.urn) INTO urns FROM projection.refresh_queue q
     WHERE q.transaction_id = txid_current();
     IF urns IS NOT NULL THEN
@@ -128,43 +134,55 @@ BEGIN
     FOR row_data IN SELECT value FROM jsonb_array_elements(jsonb_build_array(old_row, new_row))
                     WHERE value <> 'null'::jsonb
     LOOP
-        IF TG_TABLE_NAME = 'establishment' THEN
+        IF TG_TABLE_NAME = 'provider' THEN
             INSERT INTO projection.refresh_queue VALUES (txid_current(), (row_data->>'urn')::integer)
             ON CONFLICT DO NOTHING;
-        ELSIF row_data ? 'establishment_id' THEN
+        ELSIF row_data ? 'provider_id' THEN
             INSERT INTO projection.refresh_queue
-            SELECT txid_current(), e.urn FROM establishment.establishment e
-            WHERE e.establishment_id = (row_data->>'establishment_id')::uuid
+            SELECT txid_current(), e.urn FROM education_provider.provider e
+            WHERE e.provider_id = (row_data->>'provider_id')::uuid
             ON CONFLICT DO NOTHING;
         ELSIF TG_TABLE_NAME = 'statutory_age_range' THEN
             INSERT INTO projection.refresh_queue
-            SELECT txid_current(), e.urn FROM establishment.establishment e
-            JOIN establishment.education_admissions_and_provision a USING (establishment_id)
+            SELECT txid_current(), e.urn FROM education_provider.provider e
+            JOIN education_provider.education_admissions_and_provision a USING (provider_id)
             WHERE a.education_admissions_and_provision_id = (row_data->>'education_admissions_and_provision_id')::uuid
             ON CONFLICT DO NOTHING;
-        ELSIF TG_TABLE_NAME IN ('site', 'address') THEN
+        ELSIF TG_TABLE_NAME = 'site' THEN
             INSERT INTO projection.refresh_queue
-            SELECT DISTINCT txid_current(), e.urn FROM establishment.establishment e
-            JOIN establishment.establishment_to_site link USING (establishment_id)
-            JOIN establishment.site s USING (site_id)
-            WHERE (TG_TABLE_NAME = 'site' AND s.site_id = (row_data->>'site_id')::uuid)
-               OR (TG_TABLE_NAME = 'address' AND s.address_id = (row_data->>'address_id')::uuid)
+            SELECT txid_current(), e.urn FROM education_provider.provider e
+            WHERE e.provider_id = ANY(ARRAY(
+                SELECT link.provider_id FROM education_provider.provider_to_site link
+                WHERE link.site_id = (row_data->>'site_id')::uuid))
+            ON CONFLICT DO NOTHING;
+        ELSIF TG_TABLE_NAME = 'address' THEN
+            INSERT INTO projection.refresh_queue
+            SELECT txid_current(), e.urn FROM education_provider.provider e
+            WHERE e.provider_id = ANY(ARRAY(
+                SELECT link.provider_id FROM education_provider.provider_to_site link
+                JOIN education_provider.site s USING (site_id)
+                WHERE s.address_id = (row_data->>'address_id')::uuid))
             ON CONFLICT DO NOTHING;
         ELSE
             INSERT INTO projection.refresh_queue
-            SELECT txid_current(), e.urn FROM establishment.establishment e
-            LEFT JOIN establishment.establishment_lifecycle lifecycle USING (establishment_id)
-            LEFT JOIN establishment.establishment_geography geography USING (establishment_id)
-            LEFT JOIN establishment.education_admissions_and_provision admissions USING (establishment_id)
-            WHERE (TG_TABLE_NAME = 'establishment_type' AND e.establishment_type_id = (row_data->>'establishment_type_id')::integer)
+            SELECT txid_current(), e.urn FROM education_provider.provider e
+            LEFT JOIN education_provider.provider_lifecycle lifecycle USING (provider_id)
+            LEFT JOIN education_provider.provider_geography geography USING (provider_id)
+            LEFT JOIN education_provider.education_admissions_and_provision admissions USING (provider_id)
+            WHERE (TG_TABLE_NAME = 'provider_type' AND e.provider_type_id = (row_data->>'provider_type_id')::integer)
                OR (TG_TABLE_NAME = 'education_phase' AND e.education_phase_id = (row_data->>'education_phase_id')::integer)
-               OR (TG_TABLE_NAME = 'establishment_status' AND lifecycle.establishment_status_id = (row_data->>'establishment_status_id')::integer)
-               OR (TG_TABLE_NAME = 'local_authority' AND geography.local_authority_id = (row_data->>'local_authority_id')::uuid)
+               OR (TG_TABLE_NAME = 'provider_status' AND lifecycle.provider_status_id = (row_data->>'provider_status_id')::integer)
+               OR (TG_TABLE_NAME = 'local_authority_area' AND geography.local_authority_area_id = (row_data->>'local_authority_area_id')::uuid)
                OR (TG_TABLE_NAME = 'gender_of_entry_type' AND admissions.gender_of_entry_type_id = (row_data->>'gender_of_entry_type_id')::integer)
                OR (TG_TABLE_NAME = 'admissions_policy' AND admissions.admissions_policy_id = (row_data->>'admissions_policy_id')::integer)
                OR (TG_TABLE_NAME = 'boarding_provision' AND admissions.boarding_provision_id = (row_data->>'boarding_provision_id')::integer)
                OR (TG_TABLE_NAME = 'nursery_provision' AND admissions.nursery_provision_id = (row_data->>'nursery_provision_id')::integer)
                OR (TG_TABLE_NAME = 'sixth_form_provision' AND admissions.sixth_form_provision_id = (row_data->>'sixth_form_provision_id')::integer)
+               OR (TG_TABLE_NAME = 'further_education_type' AND e.further_education_type_id = (row_data->>'further_education_type_id')::integer)
+               OR (TG_TABLE_NAME = 'section_41_approval_status' AND e.section_41_approval_status_id = (row_data->>'section_41_approval_status_id')::integer)
+               OR (TG_TABLE_NAME = 'religious_character' AND e.religious_character_id = (row_data->>'religious_character_id')::integer)
+               OR (TG_TABLE_NAME = 'religious_ethos' AND e.religious_ethos_id = (row_data->>'religious_ethos_id')::integer)
+               OR (TG_TABLE_NAME = 'diocese' AND e.diocese_id = (row_data->>'diocese_id')::uuid)
             ON CONFLICT DO NOTHING;
         END IF;
     END LOOP;
@@ -175,29 +193,34 @@ DO $$
 DECLARE table_name text;
 BEGIN
     FOREACH table_name IN ARRAY ARRAY[
-        'establishment',
-        'establishment_type',
+        'provider',
+        'provider_type',
         'education_phase',
-        'establishment_lifecycle',
-        'establishment_status',
-        'establishment_contact',
-        'establishment_geography',
-        'local_authority',
+        'provider_lifecycle',
+        'provider_status',
+        'provider_contact',
+        'provider_geography',
+        'local_authority_area',
         'education_admissions_and_provision',
         'gender_of_entry_type',
         'statutory_age_range',
-        'establishment_to_site',
+        'provider_to_site',
         'site',
         'address',
         'capacity_and_pupil_measures',
         'admissions_policy',
         'boarding_provision',
         'nursery_provision',
-        'sixth_form_provision'
+        'sixth_form_provision',
+        'further_education_type',
+        'section_41_approval_status',
+        'religious_character',
+        'religious_ethos',
+        'diocese'
     ] LOOP
-        EXECUTE format('DROP TRIGGER IF EXISTS queue_read_model_refresh ON establishment.%I',table_name);
-        EXECUTE format('CREATE TRIGGER queue_read_model_refresh AFTER INSERT OR UPDATE OR DELETE ON establishment.%I FOR EACH ROW EXECUTE FUNCTION projection.queue_change()', table_name);
-        EXECUTE format('ALTER TABLE establishment.%I ENABLE REPLICA TRIGGER queue_read_model_refresh', table_name);
+        EXECUTE format('DROP TRIGGER IF EXISTS queue_read_model_refresh ON education_provider.%I',table_name);
+        EXECUTE format('CREATE TRIGGER queue_read_model_refresh AFTER INSERT OR UPDATE OR DELETE ON education_provider.%I FOR EACH ROW EXECUTE FUNCTION projection.queue_change()', table_name);
+        EXECUTE format('ALTER TABLE education_provider.%I ENABLE REPLICA TRIGGER queue_read_model_refresh', table_name);
     END LOOP;
 END $$;
 COMMIT;

@@ -14,7 +14,7 @@ Copy this page for each setup and fill in the values. A new database normally re
 | Settings file | `ADF/environments/new-test.json` |
 | Setup owner | `<name>` |
 
-This template switches an existing route. A parallel deployment needs its own resource names or factory; publishing the same names into the same factory replaces existing definitions. Keep separate connections and databases. The current E2E replication script uses fixed role/slot names: another pair on the same publisher server needs a planned cutover or unique replication names first.
+Use this template to change a route's database targets. To keep two copies running, give them separate ADF resource names or factories. Publishing over an existing name replaces it. A second E2E pair on the same PostgreSQL server also needs different replication role and slot names.
 
 ## 1. Create the databases
 
@@ -35,7 +35,7 @@ For non-default E2E database names, run this in each installation connection, us
 SET epr.expected_database = '<database-name>';
 ```
 
-For E2E, [connect replication](gias2-readmodel/replication.md), wait for 20 ready tables, then run `004-activate.sql`. Expect `activation_ready=true`. On a fresh empty pair, `validation_passed=false` is expected until the first load; populated pairs must pass validation.
+For E2E, [connect replication](gias2-readmodel/replication.md), wait for 27 ready tables, then run `004-activate.sql`. Expect `activation_ready=true`. On a fresh empty pair, `validation_passed=false` is expected until the first load; populated pairs must pass validation.
 
 ## 3. Set the targets
 
