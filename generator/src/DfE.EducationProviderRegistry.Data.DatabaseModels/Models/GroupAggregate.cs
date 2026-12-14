@@ -7,7 +7,7 @@ public partial class GroupAggregate
 {
     public long GroupAggregateId { get; set; }
 
-    public string GroupId { get; set; } = null!;
+    public string? GroupId { get; set; }
 
     public long GroupUid { get; set; }
 
@@ -18,6 +18,18 @@ public partial class GroupAggregate
     public string Name { get; set; } = null!;
 
     public string? GroupTypeName { get; set; }
+
+    public string? GroupTypeCode { get; set; }
+
+    public string? HeadteacherIdentifier { get; set; }
+
+    public string? HeadteacherName { get; set; }
+
+    public string? ReligiousCharacter { get; set; }
+
+    public string? Website { get; set; }
+
+    public string? TelephoneNumber { get; set; }
 
     public string? SiteName { get; set; }
 
@@ -34,4 +46,8 @@ public partial class GroupAggregate
     public string? GroupStatusLabel { get; set; }
 
     public DateOnly? GroupStatusEffectiveDate { get; set; }
+
+    public DateOnly? OpenedDate { get; set; }
+
+    public DateOnly? ClosedDate { get; set; }
 }

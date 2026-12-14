@@ -3,17 +3,13 @@ using System.Collections.Generic;
 
 namespace DfE.EducationProviderRegistry.Data.DatabaseModels.Models;
 
-public partial class GroupMemberAggregate
+public partial class GroupEstablishmentAggregate
 {
-    public long GroupMemberAggregateId { get; set; }
+    public long GroupEstablishmentAggregateId { get; set; }
 
-    public string GroupId { get; set; } = null!;
+    public long GroupUid { get; set; }
 
     public string EstablishmentUrn { get; set; } = null!;
 
     public string EstablishmentName { get; set; } = null!;
-
-    public DateOnly? StartDate { get; set; }
-
-    public DateOnly? EndDate { get; set; }
 }
