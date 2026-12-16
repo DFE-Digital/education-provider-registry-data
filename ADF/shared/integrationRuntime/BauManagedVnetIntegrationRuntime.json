@@ -1,0 +1,27 @@
+{
+  "name": "BauManagedVnetIntegrationRuntime",
+  "properties": {
+    "type": "Managed",
+    "typeProperties": {
+      "computeProperties": {
+        "dataFlowProperties": {
+          "cleanup": false,
+          "computeType": "General",
+          "coreCount": 8,
+          "customProperties": [],
+          "timeToLive": 10
+        },
+        "location": "UK South",
+        "pipelineExternalComputeScaleProperties": {
+          "numberOfExternalNodes": 1,
+          "numberOfPipelineNodes": 1,
+          "timeToLive": 60
+        }
+      }
+    },
+    "managedVirtualNetwork": {
+      "referenceName": "default",
+      "type": "ManagedVirtualNetworkReference"
+    }
+  }
+}

@@ -1,0 +1,1956 @@
+{
+  "name": "BauToGias2_FullRefresh",
+  "properties": {
+    "description": "Full-refresh alternative: load and verify the complete BAU selection in GIAS2, then validate replication and app projections.",
+    "activities": [
+      {
+        "name": "Check cloud configuration",
+        "type": "IfCondition",
+        "dependsOn": [],
+        "typeProperties": {
+          "expression": {
+            "value": "@and(pipeline().parameters.EnableLoad,and(pipeline().parameters.BauMappingVerified,and(pipeline().parameters.ProjectionMappingReviewed,and(not(empty(pipeline().parameters.TargetServer)),and(not(empty(pipeline().parameters.TargetDatabase)),and(not(empty(pipeline().parameters.ReadModelServer)),and(not(empty(pipeline().parameters.ReadModelDatabase)),not(and(equals(toLower(pipeline().parameters.TargetServer),toLower(pipeline().parameters.ReadModelServer)),equals(toLower(pipeline().parameters.TargetDatabase),toLower(pipeline().parameters.ReadModelDatabase)))))))))))",
+            "type": "Expression"
+          },
+          "ifTrueActivities": [],
+          "ifFalseActivities": [
+            {
+              "name": "Fail incomplete cloud configuration",
+              "type": "Fail",
+              "typeProperties": {
+                "errorCode": "CloudConfigurationIncomplete",
+                "message": "Confirm two separate PostgreSQL databases, configure credentials, review BAU and projection mappings, install database scripts, then explicitly enable the load."
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "Check target setup",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Check cloud configuration",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.00:10:00",
+          "retry": 0
+        },
+        "linkedServiceName": {
+          "referenceName": "Gias2Postgres",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        },
+        "typeProperties": {
+          "scripts": [
+            {
+              "type": "Query",
+              "text": "SELECT current_database() AS actual_database, (NOT current_setting('transaction_read_only')::boolean AND to_regclass('education_provider.provider') IS NOT NULL AND to_regclass('education_provider.local_authority_area') IS NOT NULL AND to_regclass('education_provider.provider_type_category') IS NOT NULL AND to_regclass('etl.establishment_snapshot_stage') IS NOT NULL AND to_regclass('etl.establishment_reference_stage') IS NOT NULL AND to_regclass('etl.establishment_snapshot_run_summary') IS NOT NULL AND to_regclass('etl.gias2_read_model_stage') IS NOT NULL AND to_regprocedure('etl.apply_valid_establishment_snapshot(text,integer,integer,text)') IS NOT NULL AND to_regprocedure('etl.verify_establishment_snapshot_values(text,text)') IS NOT NULL AND to_regprocedure('etl.prepare_gias2_read_model(text)') IS NOT NULL)::integer AS setup_ready;"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:05:00"
+        }
+      },
+      {
+        "name": "Check read model setup",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Check target setup",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.00:10:00",
+          "retry": 0
+        },
+        "linkedServiceName": {
+          "referenceName": "Gias2ReadModelPostgres",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.ReadModelServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.ReadModelDatabase",
+              "type": "Expression"
+            }
+          }
+        },
+        "typeProperties": {
+          "scripts": [
+            {
+              "type": "Query",
+              "text": "SELECT current_database() AS actual_database, (s.enabled AND to_regprocedure('projection.validate()') IS NOT NULL AND EXISTS(SELECT FROM pg_subscription WHERE subname='epr_gias2_read_model' AND subenabled) AND (SELECT count(*) FROM pg_subscription_rel r JOIN pg_subscription p ON p.oid=r.srsubid WHERE p.subname='epr_gias2_read_model' AND r.srsubstate='r')=27)::integer AS setup_ready FROM projection.settings s;"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:05:00"
+        }
+      },
+      {
+        "name": "Validate database targets",
+        "type": "IfCondition",
+        "dependsOn": [
+          {
+            "activity": "Check read model setup",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "value": "@and(and(equals(activity('Check target setup').output.resultSets[0].rows[0].actual_database,pipeline().parameters.TargetDatabase),equals(int(activity('Check target setup').output.resultSets[0].rows[0].setup_ready),1)),and(equals(activity('Check read model setup').output.resultSets[0].rows[0].actual_database,pipeline().parameters.ReadModelDatabase),equals(int(activity('Check read model setup').output.resultSets[0].rows[0].setup_ready),1)))",
+            "type": "Expression"
+          },
+          "ifTrueActivities": [],
+          "ifFalseActivities": [
+            {
+              "name": "Fail invalid targets",
+              "type": "Fail",
+              "typeProperties": {
+                "errorCode": "InvalidDatabaseTargets",
+                "message": "Database names, writable state or installed loader objects do not match the configuration."
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "Acquire E2E load lock",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Validate database targets",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.00:10:00",
+          "retry": 0
+        },
+        "linkedServiceName": {
+          "referenceName": "Gias2Postgres",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        },
+        "typeProperties": {
+          "scripts": [
+            {
+              "type": "Query",
+              "text": {
+                "type": "Expression",
+                "value": "@concat('SELECT etl.acquire_bau_load_lock(''',pipeline().RunId,'''::uuid,''full'');')"
+              }
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:05:00"
+        }
+      },
+      {
+        "name": "Count BAU establishments",
+        "type": "Lookup",
+        "dependsOn": [
+          {
+            "activity": "Acquire E2E load lock",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 0
+        },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": "SELECT COUNT_BIG(*) AS expected_rows FROM dbo.Establishment WHERE status_code IN ('1','2','3');",
+            "queryTimeout": "02:00:00"
+          },
+          "dataset": {
+            "referenceName": "Gias2BauSource",
+            "type": "DatasetReference"
+          },
+          "firstRowOnly": true
+        }
+      },
+      {
+        "name": "Count BAU references",
+        "type": "Lookup",
+        "dependsOn": [
+          {
+            "activity": "Acquire E2E load lock",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 0
+        },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": "SELECT COUNT_BIG(*) AS expected_rows FROM (\nSELECT d.*, CAST(NULL AS nvarchar(32)) AS jurisdiction_name\nFROM (\nSELECT 'provider_type_category' AS kind,\n       CAST(code AS nvarchar(32)) AS code, name, CAST(archived AS varchar(5)) AS archived,\n       CAST(NULL AS nvarchar(32)) AS group_code FROM dbo.EstablishmentTypeGroup\nUNION ALL SELECT 'provider_type',code,name,CAST(archived AS varchar(5)),CAST(group_code AS nvarchar(32)) FROM dbo.EstablishmentType\nUNION ALL SELECT 'provider_status',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.EstablishmentStatus\nUNION ALL SELECT 'reason_provider_opened',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReasonEstablishmentOpened\nUNION ALL SELECT 'reason_provider_closed',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReasonEstablishmentClosed\nUNION ALL SELECT 'education_phase',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.EducationPhase\nUNION ALL SELECT 'gender_of_entry_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Gender\nUNION ALL SELECT 'admissions_policy',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.AdmissionsPolicy\nUNION ALL SELECT 'boarding_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Boarders\nUNION ALL SELECT 'diocese',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Diocese\nUNION ALL SELECT 'further_education_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.FurtherEducationType\nUNION ALL SELECT 'nursery_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.NurseryProvision\nUNION ALL SELECT 'sixth_form_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.OfficialSixthForm\nUNION ALL SELECT 'section_41_approval_status',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Section41Approved\nUNION ALL SELECT 'specialist_provision_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.TypeOfReservedProvision\nUNION ALL SELECT 'religious_character',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReligiousCharacter\nUNION ALL SELECT 'religious_ethos',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReligiousEthos\nUNION ALL SELECT 'sen',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Sen\nUNION ALL SELECT 'local_authority_jurisdiction',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.LocalAuthorityGroup\n) d\nUNION ALL\nSELECT 'local_authority_area' AS kind, CAST(la.code AS nvarchar(64)) AS code, la.name,\n       CAST(NULL AS varchar(5)) AS archived, CAST(NULL AS nvarchar(32)) AS group_code,\n       CASE WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'english' THEN 'English'\n            WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'welsh' THEN 'Welsh' END AS jurisdiction_name\nFROM dbo.LocalAuthority la\nLEFT JOIN dbo.LocalAuthorityGroup lag ON lag.code = la.group_code\nWHERE la.code <> 0\nUNION ALL\nSELECT 'government_office_region', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.GovernmentOfficeRegion WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'district_administrative', CAST(code AS nvarchar(64)), name, CAST(ISNULL(archived, 0) AS varchar(5)), NULL, NULL\nFROM dbo.DistrictAdministrative WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'administrative_ward', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.AdministrativeWard WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'parliamentary_constituency', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.ParliamentaryConstituency WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'lsoa', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.LSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'msoa', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.MSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'urban_rural', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.UrbanRural WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\n) refs;",
+            "queryTimeout": "02:00:00"
+          },
+          "dataset": {
+            "referenceName": "Gias2BauSource",
+            "type": "DatasetReference"
+          },
+          "firstRowOnly": true
+        }
+      },
+      {
+        "name": "Stage establishment snapshot",
+        "type": "Copy",
+        "dependsOn": [
+          {
+            "activity": "Count BAU establishments",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "additionalColumns": [
+              {
+                "name": "batch_id",
+                "value": {
+                  "value": "@pipeline().RunId",
+                  "type": "Expression"
+                }
+              }
+            ],
+            "queryTimeout": "02:00:00",
+            "partitionOption": "None",
+            "sqlReaderQuery": "-- Map the current BAU provider scope using upstream code-based classifications.\nWITH source_provider AS (\n    SELECT\n        e.URN,\n        e.UKPRN,\n        e.LA_code,\n        e.GOR_code,\n        e.districtAdministrative_code,\n        e.administrativeWard_code,\n        e.parliamentaryConstituency_code,\n        e.lsoa_code,\n        e.msoa_code,\n        e.UrbanRural_code,\n        e.EstablishmentNumber,\n        e.EstablishmentName,\n        e.WebsiteAddress,\n        e.TelephoneNumber,\n        e.status_code,\n        es.name AS provider_status_name,\n        e.OpenDate,\n        e.CloseDate,\n        e.reasonEstablishmentOpened_code,\n        reo.name AS reason_provider_opened_name,\n        e.reasonEstablishmentClosed_code,\n        rec.name AS reason_provider_closed_name,\n        e.lastChangedDate,\n        NULLIF(LTRIM(RTRIM(e.type_code)), '') AS type_code,\n        et.name AS type_name,\n        et.group_code AS type_group_code,\n        e.educationPhase_code,\n        NULLIF(LTRIM(RTRIM(e.furtherEducationType_code)), '') AS furtherEducationType_code,\n        NULLIF(LTRIM(RTRIM(e.section41Approved_code)), '') AS section41Approved_code,\n        NULLIF(LTRIM(RTRIM(e.religiousCharacter_code)), '') AS religiousCharacter_code,\n        NULLIF(LTRIM(RTRIM(e.religiousEthos_code)), '') AS religiousEthos_code,\n        NULLIF(LTRIM(RTRIM(e.diocese_code)), '') AS diocese_code,\n        ep.name AS education_phase_name,\n        e.gender_code,\n        g.name AS gender_name,\n        e.admissionsPolicy_code,\n        e.boarders_code,\n        e.nurseryProvision_code,\n        e.officialSixthForm_code,\n        ap.name AS admissions_policy_name,\n        b.name AS boarding_provision_name,\n        np.name AS nursery_provision_name,\n        sf.name AS sixth_form_provision_name,\n        sp.name AS specialist_provision_type_name,\n        e.SchoolCapacity,\n        e.NumberOfPupils,\n        e.freeSchoolMeals,\n        e.percentageOfPupilsReceivingFsm,\n        independent_school.CensusDate AS census_date,\n        NULLIF(LTRIM(RTRIM(e.typeOfReservedProvision_code)), '') AS typeOfReservedProvision_code,\n        NULLIF(LTRIM(RTRIM(e.specialClasses_code)), '') AS specialClasses_code,\n        e.resourcedProvisionCapacity,\n        e.resourcedProvisionOnRoll,\n        e.senUnitCapacity,\n        e.senUnitOnRoll,\n        e.StatutoryLowAge,\n        e.StatutoryHighAge,\n        e.siteName,\n        e.Street,\n        e.Locality,\n        e.Address3,\n        e.Town,\n        e.County_code,\n        county.name AS County_name,\n        e.Postcode,\n        e.UPRN\n    FROM dbo.Establishment AS e\n    -- BAU stores the census date here for academies and maintained schools too.\n    -- Keep providers with no corresponding row or no recorded date.\n    LEFT JOIN dbo.IndependentSchools AS independent_school\n      ON independent_school.URN = e.URN\n    LEFT JOIN dbo.County AS county ON county.code=e.County_code\n    LEFT JOIN dbo.EstablishmentType AS et\n      ON et.code = e.type_code\n    LEFT JOIN dbo.EducationPhase AS ep\n      ON ep.code = e.educationPhase_code\n    LEFT JOIN dbo.Gender AS g\n      ON g.code = e.gender_code\n    LEFT JOIN dbo.EstablishmentStatus AS es\n      ON es.code = e.status_code\n    LEFT JOIN dbo.ReasonEstablishmentOpened AS reo\n      ON reo.code = e.reasonEstablishmentOpened_code\n    LEFT JOIN dbo.ReasonEstablishmentClosed AS rec\n      ON rec.code = e.reasonEstablishmentClosed_code\n    LEFT JOIN dbo.AdmissionsPolicy ap ON ap.code=e.admissionsPolicy_code\n    LEFT JOIN dbo.Boarders b ON b.code=e.boarders_code\n    LEFT JOIN dbo.NurseryProvision np ON np.code=e.nurseryProvision_code\n    LEFT JOIN dbo.OfficialSixthForm sf ON sf.code=e.officialSixthForm_code\n    LEFT JOIN dbo.TypeOfReservedProvision sp ON sp.code=e.typeOfReservedProvision_code\n    WHERE e.status_code IN ('1','2','3')\n)\nSELECT\n    s.URN AS urn,\n    s.UKPRN AS ukprn,\n    s.LA_code AS local_authority_code,\n    CASE WHEN s.GOR_code IN ('N','Z') THEN NULL ELSE s.GOR_code END AS government_office_region_code,\n    CASE WHEN s.districtAdministrative_code IN ('9999') THEN NULL ELSE s.districtAdministrative_code END AS district_administrative_code,\n    CASE WHEN s.administrativeWard_code IN ('999999') THEN NULL ELSE s.administrativeWard_code END AS administrative_ward_code,\n    CASE WHEN s.parliamentaryConstituency_code IN ('999') THEN NULL ELSE s.parliamentaryConstituency_code END AS parliamentary_constituency_code,\n    CASE WHEN s.lsoa_code IN ('999999999','N99999999','S99999999') THEN NULL ELSE s.lsoa_code END AS lsoa_code,\n    CASE WHEN s.msoa_code IN ('999999999','S99999999') THEN NULL ELSE s.msoa_code END AS msoa_code,\n    CASE WHEN s.UrbanRural_code IN ('99') THEN NULL ELSE s.UrbanRural_code END AS urban_rural_code,\n    s.EstablishmentNumber AS provider_number,\n    CASE\n        WHEN s.LA_code IS NULL OR s.EstablishmentNumber IS NULL THEN NULL\n        ELSE CONCAT(s.LA_code, '/', RIGHT(CONCAT('0000', CAST(s.EstablishmentNumber AS varchar(4))), 4))\n    END AS dfe_number,\n    s.EstablishmentName AS name,\n    NULLIF(LTRIM(RTRIM(s.WebsiteAddress)), '') AS website,\n    NULLIF(LTRIM(RTRIM(s.TelephoneNumber)), '') AS telephone_number,\n    s.status_code AS source_provider_status_code,\n    s.provider_status_name AS provider_status,\n    CONVERT(varchar(10), s.OpenDate, 23) AS open_date,\n    CONVERT(varchar(10), s.CloseDate, 23) AS close_date,\n    s.reasonEstablishmentOpened_code AS source_reason_provider_opened_code,\n    s.reason_provider_opened_name AS reason_provider_opened,\n    s.reasonEstablishmentClosed_code AS source_reason_provider_closed_code,\n    s.reason_provider_closed_name AS reason_provider_closed,\n    CONVERT(varchar(10), s.lastChangedDate, 23) AS last_changed_date,\n    s.type_code AS source_provider_type_code,\n    s.type_group_code AS source_provider_type_category_code,\n    s.type_name AS source_provider_type,\n    -- Target type identities are resolved by code in the PostgreSQL loader.\n    s.type_name AS provider_type,\n    s.educationPhase_code AS source_education_phase_code,\n    s.education_phase_name AS source_education_phase,\n\n    CASE\n        WHEN s.education_phase_name IN ('Not applicable','Not applicable (education phase)','Unknown') THEN NULL\n        ELSE s.education_phase_name\n    END AS education_phase,\n    s.gender_code AS source_gender_code,\n    s.gender_name AS source_gender,\n    CASE WHEN s.gender_code IN ('1','2','3') THEN CONVERT(integer, s.gender_code) END\n        AS gender_of_entry_type_id,\n    CASE\n        WHEN s.gender_name IN ('Not applicable','Not applicable (gender of entry)','Unknown') THEN NULL\n        ELSE s.gender_name\n    END AS gender_of_entry,\n    s.admissionsPolicy_code AS source_admissions_policy_code,\n    s.admissions_policy_name AS source_admissions_policy,\n    TRY_CONVERT(integer,s.admissionsPolicy_code) AS admissions_policy_id,\n    s.admissions_policy_name AS admissions_policy,\n    s.boarders_code AS source_boarding_provision_code,\n    s.boarding_provision_name AS source_boarding_provision,\n    TRY_CONVERT(integer,s.boarders_code) AS boarding_provision_id,\n    s.boarding_provision_name AS boarding_provision,\n    s.nurseryProvision_code AS source_nursery_provision_code,\n    s.nursery_provision_name AS source_nursery_provision,\n    TRY_CONVERT(integer,s.nurseryProvision_code) AS nursery_provision_id,\n    s.nursery_provision_name AS nursery_provision,\n    s.officialSixthForm_code AS source_sixth_form_provision_code,\n    s.sixth_form_provision_name AS source_sixth_form_provision,\n    TRY_CONVERT(integer,s.officialSixthForm_code) AS sixth_form_provision_id,\n    s.sixth_form_provision_name AS sixth_form_provision,\n    s.SchoolCapacity AS school_capacity,\n    TRY_CONVERT(integer, NULLIF(REPLACE(LTRIM(RTRIM(s.NumberOfPupils)), ',', ''), '')) AS pupil_count,\n    TRY_CONVERT(integer, NULLIF(REPLACE(LTRIM(RTRIM(s.freeSchoolMeals)), ',', ''), '')) AS free_school_meal_measure,\n    TRY_CONVERT(decimal(5, 2), NULLIF(REPLACE(LTRIM(RTRIM(s.percentageOfPupilsReceivingFsm)), ',', ''), ''))\n        AS source_free_school_meal_percentage,\n    CONVERT(varchar(10), s.census_date, 23) AS census_date,\n    s.typeOfReservedProvision_code AS source_specialist_provision_type_code,\n    s.specialist_provision_type_name AS source_specialist_provision_type,\n    TRY_CONVERT(integer,s.typeOfReservedProvision_code) AS specialist_provision_type_id,\n    s.specialist_provision_type_name AS specialist_provision_type,\n    s.resourcedProvisionCapacity AS resourced_provision_capacity,\n    s.resourcedProvisionOnRoll AS resourced_provision_pupil_count,\n    s.senUnitCapacity AS sen_unit_capacity,\n    s.senUnitOnRoll AS sen_unit_pupil_count,\n    s.StatutoryLowAge AS lower_statutory_age,\n    s.StatutoryHighAge AS upper_statutory_age,\n    s.siteName AS main_site_name,\n    s.Street AS address_line_1,\n    s.Locality AS address_line_2,\n    s.Address3 AS address_line_3,\n    s.Town AS address_town,\n    COALESCE(s.County_name,s.County_code) AS address_county,\n    s.Postcode AS address_postcode,\n    s.UPRN AS site_uprn,\n    s.furtherEducationType_code AS source_further_education_type_code,\n    TRY_CONVERT(integer,s.furtherEducationType_code) AS further_education_type_id,\n    s.section41Approved_code AS source_section_41_approval_status_code,\n    TRY_CONVERT(integer,s.section41Approved_code) AS section_41_approval_status_id,\n    s.religiousCharacter_code AS source_religious_character_code,\n    TRY_CONVERT(integer,s.religiousCharacter_code) AS religious_character_id,\n    s.religiousEthos_code AS source_religious_ethos_code,\n    TRY_CONVERT(integer,s.religiousEthos_code) AS religious_ethos_id,\n    s.diocese_code AS source_diocese_code,\n    CAST(NULL AS integer) AS source_diocese_id,\n    -- A derived navigation link, not a copied inspection record or a claim\n    -- that Ofsted has published a report for this URN.\n    CONCAT('https://reports.ofsted.gov.uk/search?q=', CONVERT(varchar(6), s.URN)) AS ofsted_link,\n    s.specialClasses_code AS source_special_classes_code,\n    CASE s.specialClasses_code WHEN '1' THEN 'true' WHEN '2' THEN 'false'\n         ELSE NULL END AS has_special_classes,\n    CAST(SYSUTCDATETIME() AS date) AS source_observed_date\nFROM source_provider AS s;\n"
+          },
+          "sink": {
+            "type": "AzurePostgreSqlSink",
+            "writeMethod": "CopyCommand",
+            "writeBatchSize": 1000
+          },
+          "enableStaging": false,
+          "translator": {
+            "type": "TabularTranslator",
+            "mappings": [
+              {
+                "source": {
+                  "name": "urn",
+                  "type": "Decimal"
+                },
+                "sink": {
+                  "name": "urn",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "ukprn",
+                  "type": "Int64"
+                },
+                "sink": {
+                  "name": "ukprn",
+                  "type": "Decimal"
+                }
+              },
+              {
+                "source": {
+                  "name": "local_authority_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "local_authority_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "government_office_region_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "government_office_region_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "district_administrative_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "district_administrative_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "administrative_ward_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "administrative_ward_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "parliamentary_constituency_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "parliamentary_constituency_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "lsoa_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "lsoa_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "msoa_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "msoa_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "urban_rural_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "urban_rural_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "provider_number",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "provider_number",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "dfe_number",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "dfe_number",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "name",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "name",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "website",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "website",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "telephone_number",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "telephone_number",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_provider_status_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_provider_status_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "provider_status",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "provider_status",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "open_date",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "open_date",
+                  "type": "DateTime"
+                }
+              },
+              {
+                "source": {
+                  "name": "close_date",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "close_date",
+                  "type": "DateTime"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_reason_provider_opened_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_reason_provider_opened_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "reason_provider_opened",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "reason_provider_opened",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_reason_provider_closed_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_reason_provider_closed_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "reason_provider_closed",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "reason_provider_closed",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "last_changed_date",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "last_changed_date",
+                  "type": "DateTime"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_provider_type_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_provider_type_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_provider_type_category_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_provider_type_category_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_provider_type",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_provider_type",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "provider_type",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "provider_type",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_education_phase_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_education_phase_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_education_phase",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_education_phase",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "education_phase",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "education_phase",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_gender_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_gender_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_gender",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_gender",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "gender_of_entry_type_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "gender_of_entry_type_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "gender_of_entry",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "gender_of_entry",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_admissions_policy_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_admissions_policy_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_admissions_policy",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_admissions_policy",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "admissions_policy_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "admissions_policy_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "admissions_policy",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "admissions_policy",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_boarding_provision_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_boarding_provision_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_boarding_provision",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_boarding_provision",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "boarding_provision_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "boarding_provision_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "boarding_provision",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "boarding_provision",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_nursery_provision_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_nursery_provision_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_nursery_provision",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_nursery_provision",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "nursery_provision_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "nursery_provision_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "nursery_provision",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "nursery_provision",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_sixth_form_provision_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_sixth_form_provision_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_sixth_form_provision",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_sixth_form_provision",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "sixth_form_provision_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "sixth_form_provision_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "sixth_form_provision",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "sixth_form_provision",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "school_capacity",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "school_capacity",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "pupil_count",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "pupil_count",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "free_school_meal_measure",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "free_school_meal_measure",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_free_school_meal_percentage",
+                  "type": "Decimal"
+                },
+                "sink": {
+                  "name": "source_free_school_meal_percentage",
+                  "type": "Decimal"
+                }
+              },
+              {
+                "source": {
+                  "name": "census_date",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "census_date",
+                  "type": "DateTime"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_specialist_provision_type_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_specialist_provision_type_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_specialist_provision_type",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_specialist_provision_type",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "specialist_provision_type_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "specialist_provision_type_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "specialist_provision_type",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "specialist_provision_type",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "resourced_provision_capacity",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "resourced_provision_capacity",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "resourced_provision_pupil_count",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "resourced_provision_pupil_count",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "sen_unit_capacity",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "sen_unit_capacity",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "sen_unit_pupil_count",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "sen_unit_pupil_count",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "lower_statutory_age",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "lower_statutory_age",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "upper_statutory_age",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "upper_statutory_age",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "main_site_name",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "main_site_name",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "address_line_1",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "address_line_1",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "address_line_2",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "address_line_2",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "address_line_3",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "address_line_3",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "address_town",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "address_town",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "address_county",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "address_county",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "address_postcode",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "address_postcode",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "site_uprn",
+                  "type": "Int64"
+                },
+                "sink": {
+                  "name": "site_uprn",
+                  "type": "Int64"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_further_education_type_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_further_education_type_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "further_education_type_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "further_education_type_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_section_41_approval_status_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_section_41_approval_status_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "section_41_approval_status_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "section_41_approval_status_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_religious_character_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_religious_character_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "religious_character_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "religious_character_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_religious_ethos_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_religious_ethos_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "religious_ethos_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "religious_ethos_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_diocese_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_diocese_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_diocese_id",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "source_diocese_id",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "ofsted_link",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "ofsted_link",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_special_classes_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "source_special_classes_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "has_special_classes",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "has_special_classes",
+                  "type": "Boolean"
+                }
+              },
+              {
+                "source": {
+                  "name": "source_observed_date",
+                  "type": "DateTime"
+                },
+                "sink": {
+                  "name": "source_observed_date",
+                  "type": "DateTime"
+                }
+              },
+              {
+                "source": {
+                  "name": "batch_id",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "batch_id",
+                  "type": "String"
+                }
+              }
+            ],
+            "typeConversion": true,
+            "typeConversionSettings": {
+              "allowDataTruncation": false,
+              "treatBooleanAsNumber": false
+            }
+          }
+        },
+        "inputs": [
+          {
+            "referenceName": "Gias2BauSource",
+            "type": "DatasetReference"
+          }
+        ],
+        "outputs": [
+          {
+            "referenceName": "Gias2SnapshotStage",
+            "type": "DatasetReference",
+            "parameters": {
+              "Server": {
+                "value": "@pipeline().parameters.TargetServer",
+                "type": "Expression"
+              },
+              "Database": {
+                "value": "@pipeline().parameters.TargetDatabase",
+                "type": "Expression"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "Stage reference data",
+        "type": "Copy",
+        "dependsOn": [
+          {
+            "activity": "Count BAU references",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "additionalColumns": [
+              {
+                "name": "batch_id",
+                "value": {
+                  "value": "@pipeline().RunId",
+                  "type": "Expression"
+                }
+              }
+            ],
+            "queryTimeout": "02:00:00",
+            "partitionOption": "None",
+            "sqlReaderQuery": "-- Extract complete source dictionaries and geography for code-based target lookups.\nSELECT d.*, CAST(NULL AS nvarchar(32)) AS jurisdiction_name\nFROM (\nSELECT 'provider_type_category' AS kind,\n       CAST(code AS nvarchar(32)) AS code, name, CAST(archived AS varchar(5)) AS archived,\n       CAST(NULL AS nvarchar(32)) AS group_code FROM dbo.EstablishmentTypeGroup\nUNION ALL SELECT 'provider_type',code,name,CAST(archived AS varchar(5)),CAST(group_code AS nvarchar(32)) FROM dbo.EstablishmentType\nUNION ALL SELECT 'provider_status',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.EstablishmentStatus\nUNION ALL SELECT 'reason_provider_opened',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReasonEstablishmentOpened\nUNION ALL SELECT 'reason_provider_closed',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReasonEstablishmentClosed\nUNION ALL SELECT 'education_phase',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.EducationPhase\nUNION ALL SELECT 'gender_of_entry_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Gender\nUNION ALL SELECT 'admissions_policy',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.AdmissionsPolicy\nUNION ALL SELECT 'boarding_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Boarders\nUNION ALL SELECT 'diocese',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Diocese\nUNION ALL SELECT 'further_education_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.FurtherEducationType\nUNION ALL SELECT 'nursery_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.NurseryProvision\nUNION ALL SELECT 'sixth_form_provision',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.OfficialSixthForm\nUNION ALL SELECT 'section_41_approval_status',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Section41Approved\nUNION ALL SELECT 'specialist_provision_type',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.TypeOfReservedProvision\nUNION ALL SELECT 'religious_character',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReligiousCharacter\nUNION ALL SELECT 'religious_ethos',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.ReligiousEthos\nUNION ALL SELECT 'sen',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.Sen\nUNION ALL SELECT 'local_authority_jurisdiction',code,name,CAST(archived AS varchar(5)),NULL FROM dbo.LocalAuthorityGroup\n) d\nUNION ALL\nSELECT 'local_authority_area' AS kind, CAST(la.code AS nvarchar(64)) AS code, la.name,\n       CAST(NULL AS varchar(5)) AS archived, CAST(NULL AS nvarchar(32)) AS group_code,\n       CASE WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'english' THEN 'English'\n            WHEN LOWER(LTRIM(RTRIM(lag.name))) = 'welsh' THEN 'Welsh' END AS jurisdiction_name\nFROM dbo.LocalAuthority la\nLEFT JOIN dbo.LocalAuthorityGroup lag ON lag.code = la.group_code\nWHERE la.code <> 0\nUNION ALL\nSELECT 'government_office_region', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.GovernmentOfficeRegion WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'district_administrative', CAST(code AS nvarchar(64)), name, CAST(ISNULL(archived, 0) AS varchar(5)), NULL, NULL\nFROM dbo.DistrictAdministrative WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'administrative_ward', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.AdministrativeWard WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'parliamentary_constituency', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.ParliamentaryConstituency WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'lsoa', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.LSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'msoa', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.MSOA WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0'\nUNION ALL\nSELECT 'urban_rural', CAST(code AS nvarchar(64)), name, NULL, NULL, NULL\nFROM dbo.UrbanRural WHERE NULLIF(LTRIM(RTRIM(code)), '') IS NOT NULL AND LTRIM(RTRIM(code)) <> '0';\n"
+          },
+          "sink": {
+            "type": "AzurePostgreSqlSink",
+            "writeMethod": "CopyCommand",
+            "writeBatchSize": 1000
+          },
+          "enableStaging": false,
+          "translator": {
+            "type": "TabularTranslator",
+            "mappings": [
+              {
+                "source": {
+                  "name": "kind",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "kind",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "name",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "name",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "archived",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "archived",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "group_code",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "group_code",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "jurisdiction_name",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "jurisdiction_name",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "batch_id",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "batch_id",
+                  "type": "String"
+                }
+              }
+            ],
+            "typeConversion": true,
+            "typeConversionSettings": {
+              "allowDataTruncation": false,
+              "treatBooleanAsNumber": false
+            }
+          }
+        },
+        "inputs": [
+          {
+            "referenceName": "Gias2BauSource",
+            "type": "DatasetReference"
+          }
+        ],
+        "outputs": [
+          {
+            "referenceName": "Gias2ReferenceStage",
+            "type": "DatasetReference",
+            "parameters": {
+              "Server": {
+                "value": "@pipeline().parameters.TargetServer",
+                "type": "Expression"
+              },
+              "Database": {
+                "value": "@pipeline().parameters.TargetDatabase",
+                "type": "Expression"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "Validate BAU copy counts",
+        "type": "IfCondition",
+        "dependsOn": [
+          {
+            "activity": "Stage establishment snapshot",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          },
+          {
+            "activity": "Stage reference data",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "value": "@and(and(equals(int(activity('Count BAU establishments').output.firstRow.expected_rows),int(activity('Stage establishment snapshot').output.rowsRead)),equals(int(activity('Count BAU establishments').output.firstRow.expected_rows),int(activity('Stage establishment snapshot').output.rowsCopied))),and(equals(int(activity('Count BAU references').output.firstRow.expected_rows),int(activity('Stage reference data').output.rowsRead)),equals(int(activity('Count BAU references').output.firstRow.expected_rows),int(activity('Stage reference data').output.rowsCopied))))",
+            "type": "Expression"
+          },
+          "ifTrueActivities": [],
+          "ifFalseActivities": [
+            {
+              "name": "Fail incomplete BAU copy",
+              "type": "Fail",
+              "typeProperties": {
+                "errorCode": "IncompleteBauCopy",
+                "message": "BAU source counts and copied row counts differ; primary apply has not run."
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "Apply valid establishments",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Validate BAU copy counts",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "scripts": [
+            {
+              "text": {
+                "value": "@concat('SELECT * FROM etl.apply_valid_establishment_snapshot(''', pipeline().RunId, ''', ', string(activity('Stage establishment snapshot').output.rowsCopied), ', ', string(activity('Stage reference data').output.rowsCopied), ', ''', pipeline().RunId, ''');')",
+                "type": "Expression"
+              },
+              "type": "Query"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "02:00:00"
+        },
+        "linkedServiceName": {
+          "referenceName": "Gias2Postgres",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "Verify target records",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "dependencyConditions": [
+              "Succeeded"
+            ],
+            "activity": "Apply valid establishments"
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "scripts": [
+            {
+              "text": {
+                "value": "@concat('SELECT s.*, s.validation_passed::integer AS validation_passed_flag FROM etl.verify_establishment_snapshot_values(''', pipeline().RunId, ''', ''', pipeline().RunId, ''') AS s;')",
+                "type": "Expression"
+              },
+              "type": "Query"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "02:00:00"
+        },
+        "linkedServiceName": {
+          "referenceName": "Gias2Postgres",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "type": "IfCondition",
+        "dependsOn": [
+          {
+            "dependencyConditions": [
+              "Succeeded"
+            ],
+            "activity": "Verify target records"
+          }
+        ],
+        "name": "Validate applied establishments",
+        "typeProperties": {
+          "ifFalseActivities": [
+            {
+              "type": "Fail",
+              "typeProperties": {
+                "message": "Batch counts or required target records failed validation. Check etl.establishment_snapshot_run_summary.",
+                "errorCode": "InvalidBatchResult"
+              },
+              "name": "Fail invalid result"
+            }
+          ],
+          "ifTrueActivities": [],
+          "expression": {
+            "value": "@and(and(equals(activity('Apply valid establishments').output.resultSets[0].rows[0].batch_id, pipeline().RunId), and(or(equals(activity('Apply valid establishments').output.resultSets[0].rows[0].status, 'applied'), equals(activity('Apply valid establishments').output.resultSets[0].rows[0].status, 'already_applied')), and(equals(int(activity('Apply valid establishments').output.resultSets[0].rows[0].staged_rows), int(activity('Stage establishment snapshot').output.rowsCopied)), equals(add(int(activity('Apply valid establishments').output.resultSets[0].rows[0].rejected_rows), add(int(activity('Apply valid establishments').output.resultSets[0].rows[0].inserted_rows), add(int(activity('Apply valid establishments').output.resultSets[0].rows[0].updated_rows), int(activity('Apply valid establishments').output.resultSets[0].rows[0].unchanged_rows)))), int(activity('Stage establishment snapshot').output.rowsCopied))))), equals(int(activity('Verify target records').output.resultSets[0].rows[0].validation_passed_flag), 1))",
+            "type": "Expression"
+          }
+        }
+      },
+      {
+        "name": "Record replication checkpoint",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Validate applied establishments",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "scripts": [
+            {
+              "type": "Query",
+              "text": {
+                "type": "Expression",
+                "value": "@concat('INSERT INTO replication.checkpoint(run_id) VALUES (''', pipeline().RunId, '''::uuid) ON CONFLICT (run_id) DO UPDATE SET recorded_at=EXCLUDED.recorded_at RETURNING run_id;')"
+              }
+            }
+          ],
+          "scriptBlockExecutionTimeout": "02:00:00"
+        },
+        "linkedServiceName": {
+          "referenceName": "Gias2Postgres",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "Wait for replication",
+        "type": "Until",
+        "dependsOn": [
+          {
+            "activity": "Record replication checkpoint",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "type": "Expression",
+            "value": "@equals(int(activity('Check replicated batch').output.resultSets[0].rows[0].validation_passed_flag),1)"
+          },
+          "timeout": "0.00:30:00",
+          "activities": [
+            {
+              "name": "Check replicated batch",
+              "type": "Script",
+              "dependsOn": [],
+              "policy": {
+                "timeout": "0.00:10:00",
+                "retry": 0
+              },
+              "linkedServiceName": {
+                "referenceName": "Gias2ReadModelPostgres",
+                "type": "LinkedServiceReference",
+                "parameters": {
+                  "Server": {
+                    "value": "@pipeline().parameters.ReadModelServer",
+                    "type": "Expression"
+                  },
+                  "Database": {
+                    "value": "@pipeline().parameters.ReadModelDatabase",
+                    "type": "Expression"
+                  }
+                }
+              },
+              "typeProperties": {
+                "scripts": [
+                  {
+                    "type": "Query",
+                    "text": {
+                      "type": "Expression",
+                      "value": "@concat('SELECT CASE WHEN EXISTS(SELECT FROM replication.checkpoint WHERE run_id=''',pipeline().RunId,'''::uuid) THEN (SELECT validation_passed::integer FROM projection.validate()) ELSE 0 END AS validation_passed_flag;')"
+                    }
+                  }
+                ],
+                "scriptBlockExecutionTimeout": "00:05:00"
+              }
+            },
+            {
+              "name": "Replication retry interval",
+              "type": "Wait",
+              "dependsOn": [
+                {
+                  "activity": "Check replicated batch",
+                  "dependencyConditions": [
+                    "Succeeded"
+                  ]
+                }
+              ],
+              "typeProperties": {
+                "waitTimeInSeconds": 10
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "Verify read model projection",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Wait for replication",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.00:10:00",
+          "retry": 0
+        },
+        "linkedServiceName": {
+          "referenceName": "Gias2ReadModelPostgres",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.ReadModelServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.ReadModelDatabase",
+              "type": "Expression"
+            }
+          }
+        },
+        "typeProperties": {
+          "scripts": [
+            {
+              "type": "Query",
+              "text": "SELECT v.*,v.validation_passed::integer AS validation_passed_flag FROM projection.validate() v;"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:05:00"
+        }
+      },
+      {
+        "name": "Validate replicated projection",
+        "type": "IfCondition",
+        "dependsOn": [
+          {
+            "activity": "Verify read model projection",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "type": "Expression",
+            "value": "@equals(int(activity('Verify read model projection').output.resultSets[0].rows[0].validation_passed_flag),1)"
+          },
+          "ifTrueActivities": [],
+          "ifFalseActivities": [
+            {
+              "name": "Fail invalid replicated projection",
+              "type": "Fail",
+              "typeProperties": {
+                "errorCode": "InvalidReplicatedProjection",
+                "message": "The replicated normalised data and app projections do not match."
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "Mark full refresh verified",
+        "type": "SetVariable",
+        "dependsOn": [
+          {
+            "activity": "Validate replicated projection",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "variableName": "FullRefreshVerified",
+          "value": "true"
+        }
+      },
+      {
+        "name": "Release E2E load lock",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Check cloud configuration",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Check target setup",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Check read model setup",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Validate database targets",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Acquire E2E load lock",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Count BAU establishments",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Count BAU references",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Stage establishment snapshot",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Stage reference data",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Validate BAU copy counts",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Apply valid establishments",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Verify target records",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Validate applied establishments",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Record replication checkpoint",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Wait for replication",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Verify read model projection",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Validate replicated projection",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          },
+          {
+            "activity": "Mark full refresh verified",
+            "dependencyConditions": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.00:10:00",
+          "retry": 0
+        },
+        "linkedServiceName": {
+          "referenceName": "Gias2Postgres",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        },
+        "typeProperties": {
+          "scripts": [
+            {
+              "type": "Query",
+              "text": {
+                "type": "Expression",
+                "value": "@concat('SELECT etl.release_bau_load_lock(''',pipeline().RunId,'''::uuid);')"
+              }
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:05:00"
+        }
+      },
+      {
+        "name": "Check full refresh outcome",
+        "type": "IfCondition",
+        "dependsOn": [
+          {
+            "activity": "Release E2E load lock",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "type": "Expression",
+            "value": "@equals(variables('FullRefreshVerified'),'true')"
+          },
+          "ifTrueActivities": [],
+          "ifFalseActivities": [
+            {
+              "name": "Fail full refresh",
+              "type": "Fail",
+              "typeProperties": {
+                "errorCode": "FullRefreshFailed",
+                "message": "Full refresh failed. Inspect the failed activity and retained staging before starting a new run."
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "concurrency": 1,
+    "annotations": [
+      "Optional-detail E2E policy verified 2026-11-23",
+      "Full snapshot - not incremental",
+      "Projection field coverage limited to populated primary relationships"
+    ],
+    "folder": {
+      "name": "Full E2E"
+    },
+    "parameters": {
+      "EnableLoad": {
+        "type": "Bool",
+        "defaultValue": false
+      },
+      "BauMappingVerified": {
+        "type": "Bool",
+        "defaultValue": false
+      },
+      "TargetServer": {
+        "type": "String",
+        "defaultValue": "s189t01-eprdat-dv-pg.postgres.database.azure.com"
+      },
+      "TargetDatabase": {
+        "type": "String",
+        "defaultValue": "GIAS2TestdB"
+      },
+      "ProjectionMappingReviewed": {
+        "type": "Bool",
+        "defaultValue": false
+      },
+      "ReadModelServer": {
+        "type": "String",
+        "defaultValue": "s189t01-eprdat-dv-pg.postgres.database.azure.com"
+      },
+      "ReadModelDatabase": {
+        "type": "String",
+        "defaultValue": "ReadReplicaTestFullE2E"
+      }
+    },
+    "variables": {
+      "FullRefreshVerified": {
+        "type": "String",
+        "defaultValue": "false"
+      }
+    }
+  }
+}

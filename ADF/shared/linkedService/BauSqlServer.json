@@ -1,0 +1,23 @@
+{
+  "name": "BauSqlServer",
+  "properties": {
+    "type": "AzureSqlDatabase",
+    "description": "Shared BAU SQL source for tactical and full E2E loads. Configure authorised credentials in ADF; repository values are placeholders.",
+    "typeProperties": {
+      "authenticationType": "SQL",
+      "database": "t1dv-edubase",
+      "encrypt": "mandatory",
+      "server": "s189t01-eprapi-dv-edubase-sql.database.windows.net",
+      "trustServerCertificate": false,
+      "userName": "CONFIGURE_IN_ADF",
+      "password": {
+        "type": "SecureString",
+        "value": "SET_IN_ADF"
+      }
+    },
+    "connectVia": {
+      "referenceName": "BauManagedVnetIntegrationRuntime",
+      "type": "IntegrationRuntimeReference"
+    }
+  }
+}

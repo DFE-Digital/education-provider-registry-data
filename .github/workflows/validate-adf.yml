@@ -1,0 +1,45 @@
+# Validate files - This workflow validates the ADF definitions and documentation files. It runs on pull requests and pushes to the main branch, but only if the changes are in the ADF, documentation, docs-site directories or the workflow file itself.
+
+name: Validate ADF and documentation
+
+on:
+  pull_request:
+    paths:
+      - 'ADF/**'
+      - 'documentation/**'
+      - 'docs-site/**'
+      - '.github/workflows/validate-adf.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ADF/**'
+      - 'documentation/**'
+      - 'docs-site/**'
+      - '.github/workflows/validate-adf.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Validate ADF definitions
+        shell: pwsh
+        run: ./ADF/scripts/Validate-Adf.ps1
+
+      - name: Prepare documentation
+        shell: pwsh
+        run: ./docs-site/scripts/copy-documentation-pages.ps1
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          working-directory: docs-site
+          bundler-cache: true
+
+      - name: Compile documentation
+        working-directory: docs-site
+        run: bundle exec nanoc compile

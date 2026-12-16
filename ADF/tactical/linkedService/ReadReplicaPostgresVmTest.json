@@ -1,0 +1,40 @@
+{
+  "name": "ReadReplicaPostgresVmTest",
+  "properties": {
+    "description": "Tactical BAU-to-read-model connection. Configure credentials in ADF; this template contains none. The VM runtime connects directly, without a laptop tunnel.",
+    "type": "AzurePostgreSql",
+    "version": "2.0",
+    "typeProperties": {
+      "server": {
+        "value": "@linkedService().Server",
+        "type": "Expression"
+      },
+      "port": 5432,
+      "database": {
+        "value": "@linkedService().Database",
+        "type": "Expression"
+      },
+      "sslMode": 5,
+      "authenticationType": "Basic",
+      "username": "CONFIGURE_IN_ADF",
+      "password": {
+        "type": "SecureString",
+        "value": "SET_IN_ADF"
+      }
+    },
+    "connectVia": {
+      "referenceName": "AzureVmIntegrationRuntimeTest",
+      "type": "IntegrationRuntimeReference"
+    },
+    "parameters": {
+      "Server": {
+        "type": "String",
+        "defaultValue": "s189t01-eprdat-dv-pg.postgres.database.azure.com"
+      },
+      "Database": {
+        "type": "String",
+        "defaultValue": "ReadReplicaTest"
+      }
+    }
+  }
+}

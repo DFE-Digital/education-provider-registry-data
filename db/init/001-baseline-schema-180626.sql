@@ -1,3 +1,4 @@
+-- Create the legacy app read-model schema used by the existing Docker database initialisation.
 -- ============================================================
 -- GIAS / Edubase Test System
 -- PostgreSQL Initialisation Script

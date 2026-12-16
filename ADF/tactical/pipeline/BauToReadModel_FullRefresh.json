@@ -1,0 +1,580 @@
+{
+  "name": "BauToReadModel_FullRefresh",
+  "properties": {
+    "description": "Tactical route: copy the full BAU selection directly into the app read model, then apply and validate establishment and search aggregates.",
+    "activities": [
+      {
+        "name": "Check destination configuration",
+        "type": "IfCondition",
+        "dependsOn": [],
+        "typeProperties": {
+          "expression": {
+            "type": "Expression",
+            "value": "@pipeline().parameters.DestinationConnectionConfigured"
+          },
+          "ifTrueActivities": [],
+          "ifFalseActivities": [
+            {
+              "name": "Fail unconfigured destination",
+              "type": "Fail",
+              "typeProperties": {
+                "errorCode": "DestinationConnectionNotConfigured",
+                "message": "Configure and test ReadReplicaPostgresVmTest, start the Azure VM runtime, then set DestinationConnectionConfigured=true."
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "Inspect target before",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Check destination configuration",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.00:10:00",
+          "retry": 0
+        },
+        "linkedServiceName": {
+          "referenceName": "ReadReplicaPostgresVmTest",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        },
+        "typeProperties": {
+          "scripts": [
+            {
+              "text": "DO $$ BEGIN\n    IF to_regclass('projection.settings') IS NOT NULL OR to_regclass('replication.checkpoint') IS NOT NULL\n       OR EXISTS(SELECT FROM pg_subscription WHERE subdbid=(SELECT oid FROM pg_database WHERE datname=current_database())) THEN\n        RAISE EXCEPTION 'Tactical loads cannot write to an E2E subscriber or projection database';\n    END IF;\nEND $$;\nSELECT etl.assert_tactical_target();\nSELECT current_database() AS database_name,\n(SELECT count(*) FROM core.establishment_aggregate) AS establishment_count,\n(SELECT count(*) FROM core.search_aggregate) AS search_count,\n(SELECT md5(string_agg(urn || ':' || establishment_aggregate_id::text, ',' ORDER BY urn)) FROM core.establishment_aggregate) AS establishment_ids,\n(SELECT md5(string_agg(provider_id || ':' || search_aggregate_id::text, ',' ORDER BY provider_id)) FROM core.search_aggregate) AS search_ids;",
+              "type": "Query"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:05:00"
+        }
+      },
+      {
+        "name": "Begin read model batch",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Inspect target before",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "scripts": [
+            {
+              "text": {
+                "type": "Expression",
+                "value": "@concat('SELECT * FROM etl.start_adf_run(''', pipeline().RunId, ''');')"
+              },
+              "type": "Query"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:10:00"
+        },
+        "linkedServiceName": {
+          "referenceName": "ReadReplicaPostgresVmTest",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "Count source establishments",
+        "type": "Lookup",
+        "dependsOn": [
+          {
+            "activity": "Begin read model batch",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": "SELECT COUNT_BIG(*) AS expected_rows FROM dbo.Establishment;",
+            "queryTimeout": "02:00:00"
+          },
+          "dataset": {
+            "referenceName": "BauReadModelSourceVmTest",
+            "type": "DatasetReference"
+          },
+          "firstRowOnly": true
+        }
+      },
+      {
+        "name": "Stage read model establishments",
+        "type": "Copy",
+        "dependsOn": [
+          {
+            "activity": "Count source establishments",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": "-- Select BAU establishments as JSON payloads for the tactical copy directly into the app read model.\nWITH sen_codes AS (\n    SELECT URN, senCode, 1 AS position FROM dbo.EstablishmentToSen1\n    UNION ALL\n    SELECT URN, senCode, 2 FROM dbo.EstablishmentToSen2\n    UNION ALL\n    SELECT URN, senCode, 3 FROM dbo.EstablishmentToSen3\n    UNION ALL\n    SELECT URN, senCode, 4 FROM dbo.EstablishmentToSen4\n), sen_names AS (\n    SELECT c.URN, NULLIF(LTRIM(RTRIM(s.name)), '') AS name, MIN(c.position) AS position\n    FROM sen_codes c\n    JOIN dbo.Sen s ON s.code = c.senCode\n    GROUP BY c.URN, NULLIF(LTRIM(RTRIM(s.name)), '')\n), sen_provision AS (\n    SELECT URN, STRING_AGG(CAST(name AS nvarchar(max)), '; ')\n        WITHIN GROUP (ORDER BY position, name) AS provision,\n        '[' + STRING_AGG(CAST('\"' + STRING_ESCAPE(name, 'json') + '\"' AS nvarchar(max)), ',')\n        WITHIN GROUP (ORDER BY position, name) + ']' AS names_json\n    FROM sen_names\n    WHERE name IS NOT NULL\n    GROUP BY URN\n), establishments AS (\n    SELECT\n        CAST(e.URN AS varchar(20)) AS urn,\n        CAST(e.UKPRN AS varchar(20)) AS ukprn,\n        CASE WHEN e.EstablishmentNumber IS NOT NULL\n             THEN RIGHT(CONCAT('0000', e.EstablishmentNumber), 4) END AS establishment_number,\n        NULLIF(LTRIM(RTRIM(e.EstablishmentName)), '') AS name,\n        TRY_CONVERT(integer, e.status_code) AS status_code,\n        CAST(NULL AS date) AS status_date,\n        status.name AS status_name,\n        type.name AS establishment_type_name,\n        phase.name AS education_phase_name,\n        e.OpenDate AS opened_date,\n        e.CloseDate AS closed_date,\n        CAST(NULL AS bigint) AS group_uid,\n        CAST(NULL AS nvarchar(64)) AS group_code,\n        CAST(NULL AS nvarchar(256)) AS group_name,\n        CAST(NULL AS nvarchar(256)) AS group_type_name,\n        CAST(NULL AS date) AS group_open_date,\n        e.siteName AS site_name,\n        NULLIF(LTRIM(RTRIM(e.Street)), '') AS address_line_1,\n        NULLIF(CONCAT_WS(', ', NULLIF(LTRIM(RTRIM(e.Locality)), ''), NULLIF(LTRIM(RTRIM(e.Address3)), '')), '') AS address_line_2,\n        e.Town AS town,\n        county.name AS county,\n        e.Postcode AS postcode,\n        TRY_CONVERT(integer, e.LA_code) AS local_authority_code,\n        la.name AS local_authority_name,\n        e.StatutoryLowAge AS statutory_low_age,\n        e.StatutoryHighAge AS statutory_high_age,\n        gender.name AS gender,\n        NULLIF(LTRIM(RTRIM(religion.name)), '') AS religious_character,\n        CAST(NULL AS date) AS ofsted_inspection_date,\n        CAST(NULL AS nvarchar(2048)) AS ofsted_report_url,\n        NULLIF(CONCAT_WS(' ', NULLIF(LTRIM(RTRIM(e.HeadFirstName)), ''), NULLIF(LTRIM(RTRIM(e.HeadLastName)), '')), '') AS headteacher_name,\n        sen.provision AS sen_provision,\n        NULLIF(LTRIM(RTRIM(e.WebsiteAddress)), '') AS website,\n        NULLIF(LTRIM(RTRIM(e.TelephoneNumber)), '') AS telephone_number,\n        TRY_CONVERT(integer,NULLIF(REPLACE(LTRIM(RTRIM(e.NumberOfPupils)),',',''),'')) AS number_of_pupils,\n        TRY_CONVERT(integer,NULLIF(REPLACE(LTRIM(RTRIM(e.NumberOfBoys)),',',''),'')) AS number_of_boys,\n        TRY_CONVERT(integer,NULLIF(REPLACE(LTRIM(RTRIM(e.NumberOfGirls)),',',''),'')) AS number_of_girls,\n        TRY_CONVERT(integer,NULLIF(REPLACE(LTRIM(RTRIM(e.freeSchoolMeals)),',',''),'')) AS fsm_number,\n        TRY_CONVERT(decimal(5,2),NULLIF(REPLACE(LTRIM(RTRIM(e.percentageOfPupilsReceivingFsm)),',',''),'')) AS fsm_percentage,\n        ethos.name AS religious_ethos,\n        CAST(NULL AS nvarchar(256)) AS diocese,\n        sen.names_json AS sen_json,\n        CASE e.admissionsPolicy_code WHEN '1' THEN 'Non-selective' WHEN '4' THEN 'Non-selective'\n             WHEN '2' THEN 'Selective' WHEN '0' THEN 'Not applicable (admissions policy)'\n             WHEN '9' THEN 'Not applicable (admissions policy)' END AS admissions,\n        CASE e.boarders_code WHEN '1' THEN 'No boarders' WHEN '4' THEN 'Has boarders'\n             WHEN '2' THEN 'Boarding school' WHEN '3' THEN 'Boarding school' END AS boarding,\n        CASE e.nurseryProvision_code WHEN '1' THEN 'Nursery classes' WHEN '2' THEN 'No nursery classes'\n             WHEN '0' THEN 'Not applicable (nursery provision)' END AS nursery,\n        CASE e.officialSixthForm_code WHEN '1' THEN 'Sixth form' WHEN '2' THEN 'No sixth form'\n             WHEN '0' THEN 'Not applicable (sixth-form provision)' END AS sixth_form,\n        CAST(NULL AS nvarchar(256)) AS further_education_type,\n        CAST(NULL AS nvarchar(256)) AS section_41,\n        CAST(NULL AS nvarchar(256)) AS special_class,\n        TRY_CONVERT(bigint, e.type_code) AS provider_type_id,\n        CASE WHEN e.LA_code IS NOT NULL AND e.EstablishmentNumber IS NOT NULL\n             THEN CONCAT(RIGHT(CONCAT('000', e.LA_code), 3), RIGHT(CONCAT('0000', e.EstablishmentNumber), 4)) END AS la_estab,\n        CASE WHEN e.LA_code IS NOT NULL AND e.EstablishmentNumber IS NOT NULL\n             THEN CONCAT(RIGHT(CONCAT('000', e.LA_code), 3), '/', RIGHT(CONCAT('0000', e.EstablishmentNumber), 4)) END AS dfe_number,\n        NULLIF(LTRIM(RTRIM(e.CHNumber)), '') AS companies_house_number\n    FROM dbo.Establishment e\n    LEFT JOIN dbo.EstablishmentStatus status ON status.code = e.status_code\n    LEFT JOIN dbo.ReligiousEthos ethos ON ethos.code = e.religiousEthos_code\n    LEFT JOIN dbo.EstablishmentType type ON type.code = e.type_code\n    LEFT JOIN dbo.EducationPhase phase ON phase.code = e.educationPhase_code\n    LEFT JOIN dbo.Gender gender ON gender.code = e.gender_code\n    LEFT JOIN dbo.County county ON county.code = e.County_code\n    LEFT JOIN dbo.LocalAuthority la ON la.code = e.LA_code\n    LEFT JOIN dbo.ReligiousCharacter religion ON religion.code = e.religiousCharacter_code\n    LEFT JOIN sen_provision sen ON sen.URN = e.URN\n)\nSELECT (\n    SELECT e.urn,\n        e.ukprn,\n        e.establishment_number,\n        e.name,\n        e.status_code,\n        e.status_date,\n        e.status_name,\n        e.establishment_type_name,\n        e.education_phase_name,\n        e.opened_date,\n        e.closed_date,\n        e.group_uid,\n        e.group_code,\n        e.group_name,\n        e.group_type_name,\n        e.group_open_date,\n        e.site_name,\n        e.address_line_1,\n        e.address_line_2,\n        e.town,\n        e.county,\n        e.postcode,\n        e.local_authority_code,\n        e.local_authority_name,\n        e.statutory_low_age,\n        e.statutory_high_age,\n        e.gender,\n        e.religious_character,\n        e.ofsted_inspection_date,\n        e.ofsted_report_url,\n        e.headteacher_name,\n        e.sen_provision,\n        e.website,\n        e.telephone_number,\n        e.number_of_pupils,\n        e.number_of_boys,\n        e.number_of_girls,\n        e.fsm_number,\n        e.fsm_percentage,\n        e.religious_ethos,\n        e.diocese,\n        JSON_QUERY(e.sen_json) AS sen,\n        e.admissions,\n        e.boarding,\n        e.nursery,\n        e.sixth_form,\n        e.further_education_type,\n        e.section_41,\n        e.special_class,\n        e.provider_type_id,\n        e.la_estab,\n        e.dfe_number,\n        e.companies_house_number FOR JSON PATH, INCLUDE_NULL_VALUES, WITHOUT_ARRAY_WRAPPER\n) AS payload,\n    CONVERT(integer, ROW_NUMBER() OVER (ORDER BY e.urn)) AS row_number\nFROM establishments e\nORDER BY e.urn;\n",
+            "queryTimeout": "02:00:00",
+            "partitionOption": "None",
+            "additionalColumns": [
+              {
+                "name": "batch_id",
+                "value": {
+                  "type": "Expression",
+                  "value": "@pipeline().RunId"
+                }
+              }
+            ]
+          },
+          "sink": {
+            "type": "AzurePostgreSqlSink",
+            "writeMethod": "CopyCommand",
+            "writeBatchSize": 1000
+          },
+          "enableStaging": false,
+          "translator": {
+            "type": "TabularTranslator",
+            "mappings": [
+              {
+                "source": {
+                  "name": "payload",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "payload",
+                  "type": "String"
+                }
+              },
+              {
+                "source": {
+                  "name": "row_number",
+                  "type": "Int32"
+                },
+                "sink": {
+                  "name": "row_number",
+                  "type": "Int32"
+                }
+              },
+              {
+                "source": {
+                  "name": "batch_id",
+                  "type": "String"
+                },
+                "sink": {
+                  "name": "batch_id",
+                  "type": "String"
+                }
+              }
+            ],
+            "typeConversion": true,
+            "typeConversionSettings": {
+              "allowDataTruncation": false,
+              "treatBooleanAsNumber": false
+            }
+          }
+        },
+        "inputs": [
+          {
+            "referenceName": "BauReadModelSourceVmTest",
+            "type": "DatasetReference"
+          }
+        ],
+        "outputs": [
+          {
+            "referenceName": "ReadReplicaStageVmTest",
+            "type": "DatasetReference",
+            "parameters": {
+              "Server": {
+                "value": "@pipeline().parameters.TargetServer",
+                "type": "Expression"
+              },
+              "Database": {
+                "value": "@pipeline().parameters.TargetDatabase",
+                "type": "Expression"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "Apply read model establishments",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Stage read model establishments",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "scripts": [
+            {
+              "text": {
+                "type": "Expression",
+                "value": "@concat('SELECT * FROM etl.apply_adf_establishment_batch(''', pipeline().RunId, ''', ', string(activity('Count source establishments').output.firstRow.expected_rows), ', ', string(activity('Stage read model establishments').output.rowsCopied), ');')"
+              },
+              "type": "Query"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "01:00:00"
+        },
+        "linkedServiceName": {
+          "referenceName": "ReadReplicaPostgresVmTest",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "Validate read model batch",
+        "type": "IfCondition",
+        "dependsOn": [
+          {
+            "activity": "Apply read model establishments",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "expression": {
+            "type": "Expression",
+            "value": "@and(equals(activity('Apply read model establishments').output.resultSets[0].rows[0].run_id, pipeline().RunId), and(or(equals(activity('Apply read model establishments').output.resultSets[0].rows[0].status, 'applied'), equals(activity('Apply read model establishments').output.resultSets[0].rows[0].status, 'already_applied')), and(equals(int(activity('Apply read model establishments').output.resultSets[0].rows[0].validation_passed_flag), 1), and(equals(int(activity('Apply read model establishments').output.resultSets[0].rows[0].staged_rows), int(activity('Count source establishments').output.firstRow.expected_rows)), and(equals(int(activity('Stage read model establishments').output.rowsRead), int(activity('Count source establishments').output.firstRow.expected_rows)), and(equals(int(activity('Stage read model establishments').output.rowsCopied), int(activity('Count source establishments').output.firstRow.expected_rows)), and(equals(add(int(activity('Apply read model establishments').output.resultSets[0].rows[0].accepted_rows), int(activity('Apply read model establishments').output.resultSets[0].rows[0].rejected_rows)), int(activity('Count source establishments').output.firstRow.expected_rows)), and(equals(add(int(activity('Apply read model establishments').output.resultSets[0].rows[0].inserted_rows), add(int(activity('Apply read model establishments').output.resultSets[0].rows[0].updated_rows), int(activity('Apply read model establishments').output.resultSets[0].rows[0].unchanged_rows))), int(activity('Apply read model establishments').output.resultSets[0].rows[0].accepted_rows)), equals(add(int(activity('Apply read model establishments').output.resultSets[0].rows[0].search_inserted_rows), add(int(activity('Apply read model establishments').output.resultSets[0].rows[0].search_updated_rows), int(activity('Apply read model establishments').output.resultSets[0].rows[0].search_unchanged_rows))), int(activity('Apply read model establishments').output.resultSets[0].rows[0].accepted_rows))))))))))"
+          },
+          "ifTrueActivities": [],
+          "ifFalseActivities": [
+            {
+              "name": "Fail invalid read model result",
+              "type": "Fail",
+              "typeProperties": {
+                "errorCode": "InvalidReadModelBatch",
+                "message": "Read-model counts or validation result do not match the source batch. Check etl.load_run."
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "Record source count failure",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Count source establishments",
+            "dependencyConditions": [
+              "Failed"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "scripts": [
+            {
+              "text": {
+                "type": "Expression",
+                "value": "@concat('SELECT * FROM etl.fail_adf_run(''', pipeline().RunId, ''', ''' , replace(activity('Count source establishments').error.message, '''', ''''''), ''');')"
+              },
+              "type": "Query"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:10:00"
+        },
+        "linkedServiceName": {
+          "referenceName": "ReadReplicaPostgresVmTest",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "Fail read model source count",
+        "type": "Fail",
+        "dependsOn": [
+          {
+            "activity": "Record source count failure",
+            "dependencyConditions": [
+              "Completed"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "errorCode": "ReadModelLoadFailed",
+          "message": {
+            "type": "Expression",
+            "value": "@activity('Count source establishments').error.message"
+          }
+        }
+      },
+      {
+        "name": "Record copy failure",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Stage read model establishments",
+            "dependencyConditions": [
+              "Failed"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "scripts": [
+            {
+              "text": {
+                "type": "Expression",
+                "value": "@concat('SELECT * FROM etl.fail_adf_run(''', pipeline().RunId, ''', ''' , replace(activity('Stage read model establishments').error.message, '''', ''''''), ''');')"
+              },
+              "type": "Query"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:10:00"
+        },
+        "linkedServiceName": {
+          "referenceName": "ReadReplicaPostgresVmTest",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "Fail read model copy",
+        "type": "Fail",
+        "dependsOn": [
+          {
+            "activity": "Record copy failure",
+            "dependencyConditions": [
+              "Completed"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "errorCode": "ReadModelLoadFailed",
+          "message": {
+            "type": "Expression",
+            "value": "@activity('Stage read model establishments').error.message"
+          }
+        }
+      },
+      {
+        "name": "Record apply failure",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Apply read model establishments",
+            "dependencyConditions": [
+              "Failed"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureInput": false,
+          "secureOutput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "scripts": [
+            {
+              "text": {
+                "type": "Expression",
+                "value": "@concat('SELECT * FROM etl.fail_adf_run(''', pipeline().RunId, ''', ''' , replace(activity('Apply read model establishments').error.message, '''', ''''''), ''');')"
+              },
+              "type": "Query"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:10:00"
+        },
+        "linkedServiceName": {
+          "referenceName": "ReadReplicaPostgresVmTest",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        }
+      },
+      {
+        "name": "Fail read model apply",
+        "type": "Fail",
+        "dependsOn": [
+          {
+            "activity": "Record apply failure",
+            "dependencyConditions": [
+              "Completed"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "errorCode": "ReadModelLoadFailed",
+          "message": {
+            "type": "Expression",
+            "value": "@activity('Apply read model establishments').error.message"
+          }
+        }
+      },
+      {
+        "name": "Inspect target after",
+        "type": "Script",
+        "dependsOn": [
+          {
+            "activity": "Validate read model batch",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.00:10:00",
+          "retry": 0
+        },
+        "linkedServiceName": {
+          "referenceName": "ReadReplicaPostgresVmTest",
+          "type": "LinkedServiceReference",
+          "parameters": {
+            "Server": {
+              "value": "@pipeline().parameters.TargetServer",
+              "type": "Expression"
+            },
+            "Database": {
+              "value": "@pipeline().parameters.TargetDatabase",
+              "type": "Expression"
+            }
+          }
+        },
+        "typeProperties": {
+          "scripts": [
+            {
+              "text": "SELECT current_database() AS database_name,\n(SELECT count(*) FROM core.establishment_aggregate) AS establishment_count,\n(SELECT count(*) FROM core.search_aggregate) AS search_count,\n(SELECT md5(string_agg(urn || ':' || establishment_aggregate_id::text, ',' ORDER BY urn)) FROM core.establishment_aggregate) AS establishment_ids,\n(SELECT md5(string_agg(provider_id || ':' || search_aggregate_id::text, ',' ORDER BY provider_id)) FROM core.search_aggregate) AS search_ids;",
+              "type": "Query"
+            }
+          ],
+          "scriptBlockExecutionTimeout": "00:05:00"
+        }
+      }
+    ],
+    "concurrency": 1,
+    "annotations": [],
+    "folder": {
+      "name": "Tactical"
+    },
+    "parameters": {
+      "DestinationConnectionConfigured": {
+        "type": "Bool",
+        "defaultValue": false
+      },
+      "TargetServer": {
+        "type": "String",
+        "defaultValue": "s189t01-eprdat-dv-pg.postgres.database.azure.com"
+      },
+      "TargetDatabase": {
+        "type": "String",
+        "defaultValue": "ReadReplicaTest"
+      }
+    }
+  }
+}
