@@ -2,6 +2,8 @@
 
 New to ADF? Read the [two-minute tour](adf-tour.md).
 
+Working with an AI assistant? Give it the [AI handover guide](ai-handover.md).
+
 Start with the [pipeline cheat sheet](cheat-sheet.md) for setup order, run flags and checks. For a new target, fill in the [database setup template](new-database-template.md).
 
 | Route | Flow | Setup and run |
